@@ -11,6 +11,12 @@ export async function loadModels(base) {
   }
 }
 
+const _BASE = (import.meta.env && import.meta.env.BASE_URL) || './';
+const stoneTex = new THREE.TextureLoader().load(_BASE + 'tex/rocky_terrain_02_Diffuse.jpg');
+stoneTex.wrapS = stoneTex.wrapT = THREE.RepeatWrapping; stoneTex.repeat.set(2.5, 1.6);
+stoneTex.colorSpace = THREE.SRGBColorSpace;
+const stoneTex2 = stoneTex.clone(); stoneTex2.needsUpdate = true; stoneTex2.repeat.set(3.4, 2.2);
+
 const M = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: .65, metalness: .12, ...o });
 const MET = (c, e = 0x000000, ei = 0) => new THREE.MeshStandardMaterial({ color: c, metalness: .7, roughness: .35, emissive: e, emissiveIntensity: ei });
 const GLOW = c => new THREE.MeshBasicMaterial({ color: c });
@@ -160,24 +166,33 @@ export function buildUnit(type, team) {
 
 export function buildTower(team, king) {
   const g = new THREE.Group(), tc = TEAM[team];
-  const stone = M(0x9a958c, { roughness: .9 }), dark = M(0x6e6a63, { roughness: .95 });
-  const r = king ? 3.1 : 2.2, h = king ? 4.4 : 3.4;
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.12, h, 16), stone);
+  const stone = new THREE.MeshStandardMaterial({ color: 0xb9b2a4, map: stoneTex, roughness: .92, metalness: .04 });
+  const stoneDark = new THREE.MeshStandardMaterial({ color: 0x8f887b, map: stoneTex2, roughness: .95, metalness: .04 });
+  const r = king ? 4.2 : 3.0, h = king ? 6.2 : 4.7;
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.14, h, 20), stone);
   base.userData.stone = true;
   base.position.y = h / 2; base.castShadow = true; base.receiveShadow = true; g.add(base);
-  const top = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.16, r * 1.16, .5, 16), dark);
-  top.userData.stone = true;
-  top.position.y = h + .2; g.add(top);
-  for (let i = 0; i < 8; i++) {
-    const a = i / 8 * Math.PI * 2;
-    const m = new THREE.Mesh(new THREE.BoxGeometry(.5, .8, .5), stone);
-    m.position.set(Math.cos(a) * r * 1.02, h + .75, Math.sin(a) * r * 1.02); m.castShadow = true; g.add(m);
+  for (let i = 0; i < 4; i++) {
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(r * (1.02 + i * .028), r * (1.03 + i * .028), .22, 20), stoneDark);
+    band.position.y = h * (.2 + i * .2); band.receiveShadow = true; g.add(band);
   }
-  const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.3, .8), new THREE.MeshBasicMaterial({ color: tc, side: THREE.DoubleSide }));
-  flag.position.set(0, h + 1.9, 0); g.add(flag);
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(.05, .05, 2.4, 6), dark);
-  pole.position.set(0, h + 1.5, 0); g.add(pole);
-  if (king) { const crown = new THREE.Mesh(new THREE.ConeGeometry(1.1, 1.2, 6), MET(0xffd34d, 0x553300, .6)); crown.position.y = h + 3.1; g.add(crown); }
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.18, r * 1.18, .7, 20), stoneDark);
+  top.userData.stone = true;
+  top.position.y = h + .28; top.castShadow = true; top.receiveShadow = true; g.add(top);
+  for (let i = 0; i < 10; i++) {
+    const a = i / 10 * Math.PI * 2;
+    const m = new THREE.Mesh(new THREE.BoxGeometry(.8, 1.15, .8), stone);
+    m.position.set(Math.cos(a) * r * 1.04, h + 1.1, Math.sin(a) * r * 1.04);
+    m.rotation.y = -a; m.castShadow = true; g.add(m);
+  }
+  const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 2.4), new THREE.MeshStandardMaterial({ color: tc, roughness: .8, side: THREE.DoubleSide }));
+  flag.position.set(0, h * .62, r * 1.13); flag.castShadow = true; g.add(flag);
+  const flag2 = flag.clone(); flag2.position.set(0, h * .62, -r * 1.13); g.add(flag2);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(.07, .07, 3.2, 6), stoneDark);
+  pole.position.set(0, h + 2.2, 0); g.add(pole);
+  const pennant = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.0), new THREE.MeshBasicMaterial({ color: tc, side: THREE.DoubleSide }));
+  pennant.position.set(.85, h + 3.2, 0); g.add(pennant);
+  if (king) { const crown = new THREE.Mesh(new THREE.ConeGeometry(1.6, 1.8, 6), MET(0xffd34d, 0x553300, .6)); crown.position.y = h + 3.9; crown.castShadow = true; g.add(crown); }
   g.userData.flag = flag; g.userData.h = h;
   return g;
 }

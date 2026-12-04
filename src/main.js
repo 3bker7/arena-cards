@@ -106,7 +106,7 @@ let mana = [10, 10], crowns = [0, 0], time = 0, over = false, winner = -1;
 function towerAt(team, king) {
   const e = {
     tower: true, king, team, x: king ? 0 : (team === 0 ? 1 : -1) * 18, z: (team === 0 ? 1 : -1) * (king ? 16 : 12.5),
-    hp: king ? 2600 : 1500, maxhp: king ? 2600 : 1500, r: king ? 3.1 : 2.2, cd: 0, dead: false,
+    hp: king ? 2600 : 1500, maxhp: king ? 2600 : 1500, r: king ? 4.2 : 3.0, cd: 0, dead: false,
     obj: buildTower(team, king)
   };
   e.obj.position.set(e.x, 0, e.z); scene.add(e.obj); ents.push(e); return e;
@@ -120,7 +120,7 @@ function spawnUnit(type, team, x, z, delay = 0) {
     target: null, dead: false, spawn: .001 + delay, atkT: 0, slow: 0, stun: 0, walk: 0, moved: 0,
     obj: buildUnit(type, team)
   };
-  e.obj.position.set(x, 0, z); scene.add(e.obj); ents.push(e); return e;
+  e.obj.position.set(x, 0, z); e.obj.scale.multiplyScalar(1.42); scene.add(e.obj); ents.push(e); return e;
 }
 
 function dist(a, b) { return Math.hypot(a.x - b.x, a.z - b.z); }
@@ -291,23 +291,62 @@ let aiT = 6;
 function aiStep(dt, team = 1) {
   if (over || NOAI) return;
   aiT -= dt; if (aiT > 0) return;
-  const pool = Object.keys(CARDS).filter(k => CARDS[k].cost <= mana[team]);
-  if (!pool.length) { aiT = .5; return; }
-  const pref = pool.filter(k => CARDS[k].cost >= Math.min(mana[team] - .5, 4) || mana[team] > 8);
-  const pick = (pref.length ? pref : pool)[Math.floor(Math.random() * (pref.length ? pref.length : pool.length))];
-  const C = CARDS[pick];
-  const mine = ents.filter(e => !e.dead && e.team === team && !e.tower).length;
-  if (C.kind === 'spell') {
-    const foes = ents.filter(e => !e.dead && e.team !== team && !e.tower);
-    if (foes.length < 2 && mana[team] < 9.5) { aiT = .6; return; }
-    const f = foes.length ? foes[Math.floor(Math.random() * foes.length)] : null;
-    play(pick, team, f ? f.x : 0, f ? f.z : -6);
-  } else {
-    const cap = team === 1 && time < 50 ? 3 : 5;
-    if (mine > cap) { aiT = 1; return; }
-    play(pick, team, -W + 5 + Math.random() * (2 * W - 10), (team === 0 ? 1 : -1) * (3.5 + Math.random() * 8.5));
+  const dir = team === 0 ? 1 : -1;               // own side of the field
+  const ph = time < 60 ? 0 : time < 120 ? 1 : 2; // difficulty phase
+  const M = mana[team];
+  const pool = Object.keys(CARDS).filter(k => CARDS[k].cost <= M);
+  if (!pool.length) { aiT = .4; return; }
+  const units = pool.filter(k => CARDS[k].kind === 'unit');
+  const spells = pool.filter(k => CARDS[k].kind === 'spell');
+  const mine = ents.filter(e => !e.dead && e.team === team && !e.tower);
+
+  // threats: enemy units that crossed onto my half
+  const threats = ents.filter(e => !e.dead && e.team !== team && !e.tower && e.z * dir > 0);
+  const clampZ = z => team === 1 ? Math.max(-17.5, Math.min(-3, z)) : Math.min(17.5, Math.max(3, z));
+  const clampX = x => Math.max(-19, Math.min(19, x));
+
+  // 1. spell a cluster of three or more
+  if (spells.length && ph >= 1) {
+    for (const t of threats) {
+      const cl = threats.filter(o => Math.hypot(o.x - t.x, o.z - t.z) < 3.2);
+      if (cl.length >= 3) {
+        const cx = cl.reduce((a, o) => a + o.x, 0) / cl.length, cz = cl.reduce((a, o) => a + o.z, 0) / cl.length;
+        play(spells[0], team, clampX(cx), clampZ(cz)); aiT = 1.4 + Math.random(); return;
+      }
+    }
   }
-  aiT = team === 1 ? (time < 50 ? 4.4 + Math.random() * 2.6 : 2.6 + Math.random() * 2.2) : 1.2 + Math.random() * 2;
+
+  // 2. defend: answer the deepest threat in its own lane
+  if (threats.length && units.length && (ph > 0 || time > 25)) {
+    const t = threats.reduce((a, b) => (b.z * dir > a.z * dir ? b : a));
+    const sc = k => { const C = CARDS[k]; let s = 0;
+      if (C.ranged && !t.C.ranged) s += 2;
+      if (!C.ranged && t.C.ranged) s += 1;
+      if (C.splash) s += 1;
+      if (C.cost <= 3) s += 1;
+      if (t.C.scale > 1.3 && C.shield) s += 2;
+      return s; };
+    const pick = units.slice().sort((a, b) => sc(b) - sc(a))[0];
+    play(pick, team, clampX(t.x * .9 + (Math.random() - .5) * 2), clampZ(t.z + dir * 2.6));
+    aiT = (ph === 0 ? 2.4 : ph === 1 ? 1.3 : .9) + Math.random() * .8; return;
+  }
+
+  // 3. push: reinforce the lane that already has my units, else the weaker lane
+  if (units.length) {
+    const cap = ph === 0 ? 2 : ph === 1 ? 4 : 6;
+    if (mine.length >= cap) { aiT = .8; return; }
+    if (M < 5 && Math.random() < .5) { aiT = .7; return; }
+    let lane = 0;
+    if (mine.length) lane = mine.reduce((a, o) => a + o.x, 0) / mine.length > 0 ? 1 : -1;
+    else lane = Math.random() < .5 ? -1 : 1;
+    const C = units[Math.floor(Math.random() * units.length)];
+    const x = clampX(lane * (15 + Math.random() * 3));
+    const z = clampZ(dir * (11 + Math.random() * 3));
+    play(C, team, x, z);
+    aiT = (ph === 0 ? 6.4 + Math.random() * 2.6 : ph === 1 ? 3.4 + Math.random() * 1.8 : 1.8 + Math.random() * 1.2);
+    return;
+  }
+  aiT = .6;
 }
 
 // ---------- step
@@ -321,7 +360,7 @@ function step(dt) {
     if (e.tower) {
       e.cd -= dt;
       if (e.cd <= 0) {
-        const t = nearestFoe(e, 7.2, false);
+        const t = nearestFoe(e, 8.2, false);
         if (t) { e.cd = 1.0; damage(t, 60, e); FX.burst(t.x, 1.2, t.z, 0xffe0a0, 5, 3, .3, .7); }
       }
       continue;
@@ -428,9 +467,21 @@ Promise.all([envReady, modelsReady]).finally(() => {
 
 window.__game = { ents, mana, state: () => ({ over, crowns, t: time, winner }) };
 window.__dbg = {
+  play, aiStep,
   get ents() { return ents; }, get mana() { return mana; }, get hand() { return hand; }, get time() { return time; }, get over() { return over; },
   get flames() { return FLAMES; }, get flameReady() { return flameReady; }, placeFlame(x, z) { placeFlame(x, z); flameReady = 0; flameT = FLAME_CHARGE; },
   advance(n) { for (let i = 0; i < n; i++) { if (over) break; step(1 / 30); } },
+  reset() {
+    for (const e of ents) { if (e.obj && e.obj.parent) scene.remove(e.obj); }
+    ents.length = 0;
+    for (const t of [0, 1]) { towerAt(t, false); towerAt(t, false); towerAt(t, true); }
+    for (const f of FLAMES) scene.remove(f.grp); FLAMES.length = 0;
+    mana = [10, 10]; crowns = [0, 0]; time = 0; over = false; winner = -1;
+    deck = DECK.slice().sort(() => Math.random() - .5); hand = deck.splice(0, 4);
+    flameReady = 1; flameT = 0; flameArmed = false; aiT = 1.5;
+    document.getElementById('msg').classList.remove('on');
+    renderHand();
+  },
   spawn(t, tm, x, z) { const u = spawnUnit(t, tm, x, z, 0); u.spawn = .001; return u; },
   damage(e, a) { damage(e, a, null); },
   proj(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; }
