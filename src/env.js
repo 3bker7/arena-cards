@@ -183,40 +183,39 @@ export async function loadEnv(scene, renderer) {
     }
   }
 
-  // pines are instanced: one draw call per material for the whole forest
+  // pines: the scanned pine model is ~400k triangles, far too heavy to repeat, so
+  // these are low-poly layered pines (about 150 triangles), instanced in one draw call
   const pineMats = [], pineMatsFar = [];
+  const pineGeo = (() => {
+    const parts = [];
+    const paint = (g, c) => { const n = g.attributes.position.count, a = new Float32Array(n * 3); const col = new THREE.Color(c); for (let i = 0; i < n; i++) { a[i*3] = col.r; a[i*3+1] = col.g; a[i*3+2] = col.b; } g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g; };
+    const trunk = new THREE.CylinderGeometry(.14, .2, 1.1, 6); trunk.translate(0, .55, 0); parts.push(paint(trunk, 0x4a3524));
+    [[1.25, 1.5, 1.0, 0x24472b], [1.0, 1.4, 1.9, 0x2b5733], [.7, 1.3, 2.7, 0x336b3c]].forEach(([r, h, y, c]) => {
+      const cone = new THREE.ConeGeometry(r, h, 7); cone.translate(0, y + h / 2 - .2, 0); parts.push(paint(cone, c));
+    });
+    return mergeGeometries(parts.map(g => g.toNonIndexed()), false);
+  })();
+  const pineMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .95, flatShading: true });
   const pine = (x, z, s, far) => {
     const m = new THREE.Matrix4().compose(
       new THREE.Vector3(x, 0, z),
       new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rnd() * 6.283),
-      new THREE.Vector3(1, 1, 1).multiplyScalar(baseScale('pine_sapling_small') * s));
+      new THREE.Vector3(1, 1, 1).multiplyScalar(s * (.9 + rnd() * .4)));
     (far ? pineMatsFar : pineMats).push(m);
   };
-  const instanced = (model, mats, shadow) => {
-    const g = gltfs[model]; if (!g || !mats.length) return;
-    g.scene.updateMatrixWorld(true);
-    const byMat = new Map();
-    g.scene.traverse(o => {
-      if (!o.isMesh) return;
-      const gg = o.geometry.clone().applyMatrix4(o.matrixWorld);
-      if (!byMat.has(o.material)) byMat.set(o.material, []);
-      byMat.get(o.material).push(gg);
-    });
-    for (const [mat, list] of byMat) {
-      const merged = list.length > 1 ? mergeGeometries(list, false) : list[0];
-      const im = new THREE.InstancedMesh(merged, mat, mats.length);
-      mats.forEach((m, i) => im.setMatrixAt(i, m));
-      im.instanceMatrix.needsUpdate = true;
-      im.castShadow = shadow; im.receiveShadow = true;
-      scene.add(im);
-    }
+  const instanced = (_model, mats, shadow) => {
+    if (!mats.length) return;
+    const im = new THREE.InstancedMesh(pineGeo, pineMat, mats.length);
+    mats.forEach((m, i) => im.setMatrixAt(i, m));
+    im.instanceMatrix.needsUpdate = true; im.castShadow = shadow; im.receiveShadow = true;
+    scene.add(im);
   };
 
   // dense forest clusters inside the arena (concealment, exported as FORESTS)
   for (const [fx, fz, fr] of FORESTS) {
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 22; i++) {
       const a = rnd() * 6.283, r = Math.sqrt(rnd()) * fr;
-      pine(fx + Math.cos(a) * r, fz + Math.sin(a) * r, rr(1.5, 2.4));
+      pine(fx + Math.cos(a) * r, fz + Math.sin(a) * r, rr(1.1, 1.7));
     }
     for (let i = 0; i < 6; i++) {
       const a = rnd() * 6.283, r = Math.sqrt(rnd()) * fr;
@@ -232,7 +231,7 @@ export async function loadEnv(scene, renderer) {
     const bx = Math.cos(a) * (AX2 + rr(3.5, 11)), bz = Math.sin(a) * (AZ2 + rr(3.5, 11));
     const n = 3 + Math.floor(rnd() * 4);
     for (let j = 0; j < n; j++)
-      pine(bx + rr(-3.2, 3.2), bz + rr(-3.2, 3.2), rr(1.6, 2.8), true);
+      pine(bx + rr(-3.2, 3.2), bz + rr(-3.2, 3.2), rr(1.3, 2.3), true);
     if (rnd() < .4) add('boulder_01', bx + rr(-3, 3), bz + rr(-3, 3), rr(.9, 1.8), rnd() * 6.283, false);
     if (rnd() < .25) add('dead_tree_trunk_02', bx + rr(-3, 3), bz + rr(-3, 3), rr(.9, 1.3), rnd() * 6.283, false);
   }
