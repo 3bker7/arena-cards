@@ -8,7 +8,8 @@ import { createFog, BRUSH } from './fog.js';
 const Q = new URLSearchParams(location.search);
 const SPACING = Q.get('spacing') === 'old' ? 1 : (+Q.get('spacing') || (innerWidth / innerHeight < .9 ? 2.85 : 1.2));   // 1.34 widens the field for longer wars
 const W = 26 * XK, L = 20 * SPACING, ZONE = 2.5, DUR = 180;
-const CAPX = 23 * XK, CAPZ = 13 * SPACING;   // deployable rectangle, scaled with the field
+const CAPX = 23 * XK, CAPZ = 13 * SPACING;
+const MANA_RATE = +(Q.get('mana') || .62);   // was .36/s: cards should come constantly, not once in a while   // deployable rectangle, scaled with the field
 const NOAI = Q.has('noai');
 
 // ---------- renderer / scene
@@ -46,6 +47,7 @@ dmgLayer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:60;
 document.body.appendChild(dmgLayer);
 const DMG = [];
 function dmgNumber(x, y, z, amt) {
+  if (!started) return;   // no damage numbers floating over the opening screen
   if (DMG.length > 36) { const o = DMG.shift(); if (o.el.parentNode) o.el.parentNode.removeChild(o.el); }
   const el = document.createElement('div');
   el.textContent = String(Math.round(amt));
@@ -64,6 +66,7 @@ function updateDmg(dt) {
   }
 }
 let camShake = 0;
+let camBase = null;   // the fitted camera position; shake is an offset from this, never a drift
 
 const CAM_TARGET = new THREE.Vector3(0, 0, 1);
 // default elevation 38 degrees above the horizontal: three-quarter view, slightly raised
@@ -115,6 +118,7 @@ function fitCamera() {
   fitCameraOnce();
   const zf = +(Q.get('zoom') || 1);   // pull the fitted camera in; the tower fit sets the ceiling
   if (zf !== 1) { camera.position.multiplyScalar(zf); camera.lookAt(0, 0, CAM_TARGET.z); camera.updateMatrixWorld(); }
+  camBase = camera.position.clone();
   { const dd = camera.position.length(); scene.fog.near = dd + 60; scene.fog.far = dd + 260; }
 }
 function fitCameraOnce() {
@@ -674,7 +678,7 @@ function aiStep(dt, team = 1) {
 
   // 3. push: reinforce the lane that already has my units, else the weaker lane
   if (units.length) {
-    const cap = (ph === 0 ? 2 : ph === 1 ? 4 : 6) + lv.cap + (fin ? (LEVEL === 1 ? 2 : 5) : 0);
+    const cap = (ph === 0 ? 3 : ph === 1 ? 5 : 7) + lv.cap + (fin ? (LEVEL === 1 ? 2 : 5) : 0);
     if (mine.length >= cap) { aiT = .8; return; }
     if (!fin && M < 5 && Math.random() < .5) { aiT = .7; return; }
     let lane = 0;
@@ -686,21 +690,39 @@ function aiStep(dt, team = 1) {
     const x = clampX(lane * (15 + Math.random() * 3));
     const z = clampZ(dir * (fin ? ZONE + 1 + Math.random() * 3 : CAPZ * .92 + Math.random() * 3));   // final minute: drop at the river so troops arrive before time runs out
     play(C, team, x, z);
-    aiT = fin ? (1.2 + Math.random() * .9) * (LEVEL === 1 ? 1.5 : LEVEL === 2 ? 1.0 : .8) : (ph === 0 ? 6.4 + Math.random() * 2.6 : ph === 1 ? 3.4 + Math.random() * 1.8 : 1.8 + Math.random() * 1.2) * lv.think;
+    aiT = fin ? (1.2 + Math.random() * .9) * (LEVEL === 1 ? 1.5 : LEVEL === 2 ? 1.0 : .8) : (ph === 0 ? 4.2 + Math.random() * 1.8 : ph === 1 ? 2.2 + Math.random() * 1.2 : 1.2 + Math.random() * .8) * lv.think;
     return;
   }
   aiT = .6;
 }
 
 // ---------- step
+
+let waveT = 4;
+const WAVE_POOL = ['goblins', 'archers', 'lancer', 'bomber', 'knight', 'bulwark', 'reaper', 'giant'];
+function spawnWave() {
+  // the field stays busy, not bottomless: past this many live units the wave is skipped
+  const live = ents.filter(e => !e.tower && !e.dead).length;
+  if (live >= 34) return;
+  const lanes = [-13, 0, 13];
+  for (const tm of [0, 1]) {
+    const lane = lanes[Math.floor(Math.random() * 3)] + (Math.random() - .5) * 4;
+    const kind = WAVE_POOL[Math.floor(Math.random() * WAVE_POOL.length)];
+    const n = 2 + Math.floor(Math.random() * 2);
+    const z0 = tm === 0 ? 15 : -15;
+    for (let i = 0; i < n; i++) spawnUnit(kind, tm, lane + (i - 1) * 2.4, z0 + (i % 2) * 1.8, i * .14);
+  }
+}
 function step(dt) {
   if (over) return;
   time += dt;
   const SURGE = time >= DUR - 60 ? 2 : 1;   // final minute: double mana income
   if (SURGE === 2 && !surgeShown) { surgeShown = true; const s = document.getElementById('surge'); if (s) { s.classList.add('on'); setTimeout(() => s.classList.remove('on'), 2600); } }
   const sgEl = document.getElementById('manawrap'); if (sgEl) sgEl.classList.toggle('surge', SURGE === 2);
-  mana[0] = Math.min(10, mana[0] + dt * .36 * SURGE);
-  mana[1] = Math.min(10, mana[1] + dt * .36 * LV[LEVEL].mana * SURGE);
+  mana[0] = Math.min(10, mana[0] + dt * MANA_RATE * SURGE);
+  mana[1] = Math.min(10, mana[1] + dt * MANA_RATE * LV[LEVEL].mana * SURGE);
+  waveT -= dt;
+  if (waveT <= 0) { waveT = (Q.has('waves') ? 5 : 7) + Math.random() * 4; spawnWave(); }
   for (const e of ents) {
     if (e.dead) continue;
     if (e.tower) {
@@ -1141,11 +1163,11 @@ const QL = [
   // step-down order: shadows first, then resolution, then the smoke, then prop detail.
   // the forest is the look of the game, so it thins only at the very end and never below
   // a stand that still reads as forest.
-  { dpr: 1.5,  shadow: Q.has('lowshadow') ? 1024 : 2048, shadows: true,  tree: 1, cover: 1, smoke: 1, label: 'full' },
+  { dpr: 1.5,  shadow: Q.has('lowshadow') ? 1024 : 2048, shadows: true,  tree: 1, cover: 1, smoke: 1, budget: 900000, label: 'full' },
   { dpr: 1.25, shadow: Q.has('lowshadow') ? 1024 : 2048, shadows: true,  tree: 1, cover: 1, smoke: 1, label: 'pixel 1.25' },
   { dpr: 1.25, shadow: 1024, shadows: true,  tree: 1, cover: 1, smoke: 1, label: 'shadow 1k' },
   { dpr: 1.25, shadow: 1024, shadows: false, tree: 1, cover: 1, smoke: 1, label: 'shadow off' },
-  { dpr: 1,    shadow: 1024, shadows: false, tree: 1, cover: 1, smoke: 1, label: 'pixel 1.0' },
+  { dpr: 1,    shadow: 1024, shadows: false, tree: .85, cover: .8, smoke: 1, budget: 520000, label: 'pixel 1.0' },
   { dpr: 1,    shadow: 1024, shadows: false, tree: 1, cover: 1, smoke: .5, label: 'smoke half' },
   { dpr: 1,    shadow: 1024, shadows: false, tree: 1, cover: .7, smoke: .5, label: 'props 70%', budget: 1.7e5 },
   { dpr: 1,    shadow: 1024, shadows: false, tree: .9, cover: .5, smoke: .5, label: 'props 45%', budget: 1.0e5 },
@@ -1260,12 +1282,17 @@ function frame() {
       if (e.recoil.t <= 0) { e.recoil = null; if (e.obj) { e.obj.position.x = e.x; e.obj.position.z = e.z; } }
     }
   }
-  if (camShake > 0) {
-    camShake = Math.max(0, camShake - dt * 1.6);
-    const a = camShake * camShake * 3.2;
-    camera.position.x += (Math.random() - .5) * a;
-    camera.position.y += (Math.random() - .5) * a * .6;
-    camera.position.z += (Math.random() - .5) * a;
+  // shake is applied as a small offset on top of the fitted camera, and the fitted camera is
+  // re-read every frame so the view can never drift away from the fit
+  camShake = Math.max(0, camShake - dt * 1.6);
+  if (camBase) {
+    const a = camShake * camShake * 2.4;
+    camera.position.copy(camBase);
+    if (a > 0.001) {
+      camera.position.x += (Math.random() - .5) * a;
+      camera.position.y += (Math.random() - .5) * a * .6;
+      camera.position.z += (Math.random() - .5) * a;
+    }
     camera.updateMatrixWorld();
   }
   renderer.render(scene, camera);
@@ -1302,6 +1329,8 @@ window.__dbg = {
   get flames() { return FLAMES; }, get reveals() { return REVEALS; }, placeReveal(x, z) { placeReveal(x, z); }, get flameReady() { return flameReady; }, placeFlame(x, z) { placeFlame(x, z); flameReady = 0; flameT = FLAME_CHARGE; },
   advance(n) { for (let i = 0; i < n; i++) { if (over) break; step(1 / 30); } },
   reset() {
+    for (const d of DMG) { if (d.el.parentNode) d.el.parentNode.removeChild(d.el); }
+    DMG.length = 0;
     for (const e of ents) { dropBar(e); if (e.obj && e.obj.parent) scene.remove(e.obj); }
     ents.length = 0;
     for (const t of [0, 1]) { towerAt(t, false, -1); towerAt(t, false, 1); towerAt(t, true); }

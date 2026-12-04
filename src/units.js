@@ -562,7 +562,7 @@ export function buildUnit(type, team) {
   const casterSrc = CASTERS_ON && CASTER[type] && MODELS[CASTER[type]];
   let src = type === 'thunderbird' ? MODELS.Parrot : (SOLDIER.includes(type) ? MODELS.Soldier : null);
   if (casterSrc) { src = casterSrc; body.traverse(o => { if (o.isMesh) o.visible = false; }); }
-  const dressed = !casterSrc && DRESS[type] && src;
+  const dressed = !casterSrc && type !== 'knight' && DRESS[type] && src;   // the knight is authored in dressUnit
   if (dressed) body.traverse(o => { if (o.isMesh) o.visible = false; });   // the old hat, orb and staff kit is replaced by the dressing
   const preKids = body.children.slice();   // the procedural body and its old kit pieces
   if (src) {
