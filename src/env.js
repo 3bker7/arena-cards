@@ -88,6 +88,20 @@ function simplify(geo, N) {
   return g;
 }
 
+// scenery that can be thinned when the device cannot hold the frame rate
+export const SCENERY = [];
+export const PROPS = [];   // baked dressing meshes, biggest triangle count first
+export function setPropBudget(keep) {
+  let left = keep;
+  for (const m of PROPS) {
+    const tri = m.userData.tri || 0;
+    if (tri <= left) { m.visible = true; left -= tri; } else m.visible = false;
+  }
+}
+export function setSceneryDensity(k) {
+  for (const im of SCENERY) im.count = Math.max(0, Math.round((im.userData.full || im.count) * k));
+}
+
 export async function loadEnv(scene, renderer) {
   const loader = new GLTFLoader();
   const gltfs = {};
@@ -166,7 +180,10 @@ export async function loadEnv(scene, renderer) {
     for (const [mat, list] of baked) {
       const merged = mergeGeometries(list, false); if (!merged) continue;
       const m = new THREE.Mesh(merged, mat); m.castShadow = true; m.receiveShadow = true; scene.add(m);
+      m.userData.tri = (merged.index ? merged.index.count : merged.attributes.position.count) / 3;
+      PROPS.push(m);
     }
+    PROPS.sort((a, b) => b.userData.tri - a.userData.tri);
     window.__bakedMeshes = baked.size;
   };
 
@@ -254,6 +271,7 @@ export async function loadEnv(scene, renderer) {
   }
   for (const [g, mt, L, sh] of [[pebG, pebM, pebs, false], [rockG, rockM, rocks, true], [reedG, reedM, reeds, false]]) {
     const im = new THREE.InstancedMesh(g, mt, L.length); L.forEach((m, i) => im.setMatrixAt(i, m)); im.castShadow = sh; im.receiveShadow = true; scene.add(im);
+    im.userData.full = im.count; SCENERY.push(im);
   }
   // fords: a short run of flat stones, the water visibly continuing on both sides
   const flat = [], stoneG = new THREE.CylinderGeometry(.55, .6, .16, 7);
@@ -297,6 +315,7 @@ export async function loadEnv(scene, renderer) {
       const im = new THREE.InstancedMesh(geos[k], treeMat, L.length);
       L.forEach((m, i) => im.setMatrixAt(i, m));
       im.instanceMatrix.needsUpdate = true; im.castShadow = shadow; im.receiveShadow = true; scene.add(im);
+      im.userData.full = im.count; SCENERY.push(im);
     }
   };
   const pineMats = treeMats, pineMatsFar = treeMatsFar;

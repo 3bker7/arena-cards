@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CARDS, DECK, PORTRAITS, TEAM, buildUnit, buildTower, loadModels, makePortraits } from './units.js';
 import { FX, ring, updateRings } from './fx.js';
 import { sfx, unlockAudio } from './audio.js';
-import { loadEnv, waterAt, dryPoint, riverC, CROSSINGS, CROSS_HW, RIVER_HW, FORESTS, LAKES, XK } from './env.js';
+import { loadEnv, waterAt, dryPoint, riverC, CROSSINGS, CROSS_HW, RIVER_HW, FORESTS, LAKES, XK, setSceneryDensity, setPropBudget } from './env.js';
 import { createFog, BRUSH } from './fog.js';
 
 const Q = new URLSearchParams(location.search);
@@ -642,13 +642,14 @@ function coach(step) {
   if (step <= coachStep && step !== 0) return;
   coachStep = step;
   const c = document.getElementById('coach'), w = document.getElementById('manawrap');
-  const T = ['المانا بتتشحن لوحدها. كل كارت ليه تكلفة، والكارت بيشتغل لما المانا تكفيه', 'اضغط على مكان في ساحتك (النصف القريب) عشان تنزل القوة', 'برافو! كمل، المانا بترجع تتشحن'];
+  const T = ['المانا بتتشحن لوحدها. كل كارت ليه تكلفة، والكارت بيشتغل لما المانا تكفيه', 'اضغط على مكان في ساحتك (النصف القريب) عشان تنزل القوة', 'برافو! كمل، المانا بترجع تتشحن', 'لو ضغطت على برج من أبراجك وانت مختار كارت قوة، القوة بتتحصن على البرج وبتدافع عنه'];
   if (!c) return;
-  const hn = document.getElementById('hint'); if (hn) hn.style.display = step < 3 ? 'none' : '';
-  if (step >= 3) { c.classList.remove('on'); w && w.classList.remove('pulse'); document.querySelectorAll('.card.hl').forEach(e => e.classList.remove('hl')); return; }
+  const hn = document.getElementById('hint'); if (hn) hn.style.display = step < 4 ? 'none' : '';
+  if (step >= 4) { c.classList.remove('on'); w && w.classList.remove('pulse'); document.querySelectorAll('.card.hl').forEach(e => e.classList.remove('hl')); return; }
   c.firstElementChild.textContent = T[step]; c.classList.add('on');
   if (w) w.classList.toggle('pulse', step === 0);
   if (step === 2) setTimeout(() => coach(3), 2600);
+  if (step === 3) setTimeout(() => { if (coachStep === 3) coach(4); }, 15000);
 }
 window.__coach = coach;
 // ---------- HUD
@@ -713,8 +714,10 @@ renderer.domElement.addEventListener('pointerdown', ev => {
       ring(scene, t.x, t.z, 0x2f7cff, 1.9, .5);
       FX.burst(t.x, 3.4, t.z, 0x9ec8ff, 8, 4, .4, .8);
       deck.push(k); hand[selected] = deck.shift(); selected = -1; renderHand();
+      if (coachStep < 4) coach(4);
       return;
     }
+    if (t && coachStep < 4) coach(4);
   }
   if (play(k, 0, hit.x, hit.z)) {
     deck.push(k); hand[selected] = deck.shift(); selected = -1; if (coachStep < 2) coach(2); renderHand();
@@ -860,15 +863,78 @@ function towerFx(dt) {
   }
 }
 
+
+// ---------- adaptive quality: watches real frame time and steps the renderer down, never gameplay or the camera
+const QL = [
+  { dpr: 1.5,  shadow: Q.has('lowshadow') ? 1024 : 2048, shadows: true,  density: 1,  label: 'full' },
+  { dpr: 1.25, shadow: Q.has('lowshadow') ? 1024 : 2048, shadows: true,  density: 1,  label: 'pixel 1.25' },
+  { dpr: 1.25, shadow: 1024, shadows: true,  density: 1,  label: 'shadow 1k' },
+  { dpr: 1.25, shadow: 1024, shadows: false, density: 1,  label: 'shadow off' },
+  { dpr: 1,    shadow: 1024, shadows: false, density: .6, label: 'props 60%', budget: 1e9 },
+  { dpr: 1,    shadow: 1024, shadows: false, density: .3, label: 'props 30%', budget: 1.2e5 },
+];
+let qLevel = 0, qApplied = false;
+const qBad = new Set();
+let qUpTo = -1, qUpAt = -99, lastFps = 0;
+function applyQuality(i) {
+  i = Math.max(0, Math.min(QL.length - 1, i));
+  const q = QL[i];
+  const changed = i !== qLevel || !qApplied;
+  qLevel = i; qApplied = true;
+  if (changed) {
+    renderer.setPixelRatio(Math.min(devicePixelRatio || 1, q.dpr));
+    renderer.setSize(innerWidth, innerHeight);
+    if (renderer.shadowMap.enabled !== q.shadows) {
+      renderer.shadowMap.enabled = q.shadows;
+      scene.traverse(o => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(mm => { mm.needsUpdate = true; }); });
+    }
+    if (sun.shadow.mapSize.x !== q.shadow) {
+      sun.shadow.mapSize.set(q.shadow, q.shadow);
+      if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+    }
+    setSceneryDensity(q.density);
+    setPropBudget(q.budget || 1e9);
+  }
+  return changed;
+}
+function qualityJudge(fps) {
+  lastFps = fps;
+  if (fps < 42 && qLevel < QL.length - 1) {
+    if (qUpTo === qLevel && performance.now() / 1000 - qUpAt < 12) qBad.add(qLevel);   // that step up did not hold
+    applyQuality(qLevel + 1); perfWin.cool = 2; perfWin.good = 0; return 1;
+  }
+  if (fps > 56 && qLevel > 0 && !qBad.has(qLevel - 1)) {
+    if (++perfWin.good >= 4) { perfWin.good = 0; qUpTo = qLevel - 1; qUpAt = performance.now() / 1000; applyQuality(qLevel - 1); perfWin.cool = 4; return -1; }
+    return 0;
+  }
+  perfWin.good = 0;
+  return 0;
+}
+const perfWin = { n: 0, t: 0, warm: 1, good: 0, cool: 0 };
+function qualityTick(dt0) {
+  if (!started || over) return;
+  if (dt0 > 3) return;                        // a tab switch or a load stall is not a frame cost
+  perfWin.n++; perfWin.t += dt0;
+  if (perfWin.t < 1.2) return;
+  const fps = perfWin.n / perfWin.t;
+  perfWin.n = 0; perfWin.t = 0;
+  if (perfWin.warm > 0) { perfWin.warm--; return; }
+  if (perfWin.cool > 0) { perfWin.cool--; return; }
+  qualityJudge(fps);
+}
+envReady.then(() => { setSceneryDensity(QL[qLevel].density); setPropBudget(QL[qLevel].budget || 1e9); });
+window.__quality = { level: () => qLevel, label: () => QL[qLevel].label, set: applyQuality, sim: f => { for (let i = 0; i < 6; i++) qualityJudge(f); }, fps: () => lastFps, bad: () => [...qBad] };
+
 // ---------- loop
 const clock = new THREE.Clock();
 function frame() {
   const dt0 = clock.getDelta(), dt = Math.min(.05, dt0);
   if (started) step(dt);
+  qualityTick(dt0);
   towerFx(dt);
   renderer.render(scene, camera);
   updateBars();
-  if (fpsEl) { fpsN++; fpsT += dt0; if (fpsT >= .5) { fpsEl.textContent = Math.round(fpsN / fpsT) + ' fps  ' + renderer.info.render.calls + ' calls  ' + Math.round(renderer.info.render.triangles / 1000) + 'k tris'; fpsN = 0; fpsT = 0; } }
+  if (fpsEl) { fpsN++; fpsT += dt0; if (fpsT >= .5) { fpsEl.textContent = Math.round(fpsN / fpsT) + ' fps  ' + renderer.info.render.calls + ' calls  ' + Math.round(renderer.info.render.triangles / 1000) + 'k tris  q' + qLevel + ' ' + QL[qLevel].label; fpsN = 0; fpsT = 0; } }
   requestAnimationFrame(frame);
 }
 let fpsEl = null, fpsN = 0, fpsT = 0;
