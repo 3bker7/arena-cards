@@ -706,6 +706,9 @@ function step(dt) {
     let deepest = 0;
     for (const o of ents) if (!o.dead && o.team === 0 && !o.tower) deepest = Math.max(deepest, -o.z);
     fog.setFront(24 + Math.max(-4, Math.min(4, (deepest - 6) * 0.18)));
+    const pl = [];
+    for (const o of ents) if (o.tower && o.team === 1 && !o.dead) pl.push({ x: o.x, z: o.z, k: o.seen ? 0.28 : 1 });
+    fog.setPlumes(pl);
     fog.update(src);
   }
   enemyVision();
@@ -1091,8 +1094,9 @@ function enemyVision() {
     }
     if (!seen) for (const rv of REVEALS) { if (Math.hypot(e.x - rv.x, e.z - rv.z) < rv.r) { seen = true; break; } }
     e.seen = seen;
-    // structures are never concealed: only enemy units and their bars hide
-    if (e.tower) { if (e.obj) e.obj.visible = true; if (e.ghost) e.ghost.visible = false; continue; }
+    // enemy structures stay drawn: their concealment is the plume standing in front of them,
+    // which thins where friendly vision or a reveal reaches. no flag hides a tower.
+    if (e.tower) { if (e.obj) e.obj.visible = true; if (e.ghost) e.ghost.visible = false; if (!seen && e.bar) dropBar(e); continue; }
     if (e.obj) e.obj.visible = seen;
     if (!seen && e.bar) dropBar(e);
   }
@@ -1134,6 +1138,8 @@ if (fpsBoxEl) {
   if (Q.has('nofps')) fpsBoxEl.style.display = 'none';
   else setInterval(() => { fpsBoxEl.textContent = (lastFps || 0).toFixed(0) + ' fps'; }, 500);
 }
+// ?q=N pins the renderer quality, so a capture or a bug report is taken at a known level
+const QLOCK = Q.has('q') ? Math.max(0, Math.min(QL.length - 1, +Q.get('q') || 0)) : -1;
 let qLevel = 0, qApplied = false;
 const qBad = new Set();
 let qUpTo = -1, qUpAt = -99, lastFps = 0;
@@ -1182,6 +1188,7 @@ function qualityJudge(fps) {
 const perfWin = { n: 0, t: 0, warm: 1, good: 0, cool: 0 };
 function qualityTick(dt0) {
   if (!started || over) return;
+  if (QLOCK >= 0) return;
   if (dt0 > 3) return;                        // a tab switch or a load stall is not a frame cost
   perfWin.n++; perfWin.t += dt0;
   if (perfWin.t < 1.2) return;
@@ -1192,6 +1199,7 @@ function qualityTick(dt0) {
   qualityJudge(fps);
 }
 envReady.then(() => { setTreeDensity(QL[qLevel].tree); setSceneryDensity(QL[qLevel].cover); setPropBudget(QL[qLevel].budget || 1e9); });
+if (QLOCK >= 0) applyQuality(QLOCK);
 window.__quality = { level: () => qLevel, label: () => QL[qLevel].label, set: applyQuality, sim: f => { for (let i = 0; i < 6; i++) qualityJudge(f); }, fps: () => lastFps, bad: () => [...qBad] };
 
 // ---------- loop
