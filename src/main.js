@@ -2,13 +2,13 @@ import * as THREE from 'three';
 import { CARDS, DECK, PORTRAITS, TEAM, buildUnit, buildTower, loadModels, makePortraits } from './units.js';
 import { FX, ring, updateRings } from './fx.js';
 import { sfx, unlockAudio } from './audio.js';
-import { loadEnv, waterAt, dryPoint, riverC, CROSSINGS, CROSS_HW, RIVER_HW, FORESTS, LAKES } from './env.js';
+import { loadEnv, waterAt, dryPoint, riverC, CROSSINGS, CROSS_HW, RIVER_HW, FORESTS, LAKES, XK } from './env.js';
 import { createFog, BRUSH } from './fog.js';
 
 const Q = new URLSearchParams(location.search);
 const SPACING = Q.get('spacing') === 'old' ? 1 : (+Q.get('spacing') || (innerWidth / innerHeight < .9 ? 3.4 : 1.34));   // 1.34 widens the field for longer wars
-const W = 26, L = 20 * SPACING, ZONE = 2.5, DUR = 180;
-const CAPX = 23, CAPZ = 13 * SPACING;   // deployable rectangle, scaled with the field
+const W = 26 * XK, L = 20 * SPACING, ZONE = 2.5, DUR = 180;
+const CAPX = 23 * XK, CAPZ = 13 * SPACING;   // deployable rectangle, scaled with the field
 const NOAI = Q.has('noai');
 
 // ---------- renderer / scene
@@ -58,7 +58,7 @@ function projectBox(box) {
 }
 // screen coverage of the play rectangle (curb and posts): the fraction of the safe area it fills, per axis
 function arenaCoverage() {
-  const sr = safeRect(), AX = 26.5, AZ = L + 1.2;
+  const sr = safeRect(), AX = 26.5 * XK, AZ = L + 1.2;
   const b = projectBox(new THREE.Box3(new THREE.Vector3(-AX, 0, -AZ), new THREE.Vector3(AX, 0, AZ)));
   const w = (Math.min(b.maxx, sr.r) - Math.max(b.minx, sr.l)) / (sr.r - sr.l), h = (Math.min(b.maxy, sr.b) - Math.max(b.miny, sr.t)) / (sr.b - sr.t);
   return { w: +w.toFixed(2), h: +h.toFixed(2) };
@@ -75,34 +75,32 @@ function fitCheck() {
 function fitCamera() {
   fitCameraOnce();
   { const dd = camera.position.length(); scene.fog.near = dd + 60; scene.fog.far = dd + 260; }
-  if (Q.get('cam')) return;
-  // slide the view so the near king's base sits on the bottom of the safe rect: no empty ground below it
-  const sr = safeRect(), kings = towerWorldBoxes().filter(o => o.e.king && o.e.team === 0);
-  if (!kings.length) return;
-  const d = camera.position.clone().sub(CAM_TARGET);
-  let z = CAM_TARGET.z;
-  for (let i = 0; i < 120; i++) {
-    const b = projectBox(kings[0].box), err = sr.b - b.maxy;   // positive: king too high, move view toward the near side
-    if (Math.abs(err) < 1) break;
-    z += (err > 0 ? -1 : 1) * Math.min(1.5, Math.abs(err) / 25);
-    const tg = new THREE.Vector3(0, 0, z);
-    camera.position.copy(tg).add(d); camera.lookAt(tg); camera.updateMatrixWorld();
-  }
 }
 function fitCameraOnce() {
   camera.fov = +(Q.get('fov') || ((innerWidth / innerHeight) < .9 ? 50 : 46)); camera.updateProjectionMatrix();
   if (Q.get('cam')) { const [cy, cz, lz] = Q.get('cam').split(',').map(Number); camera.position.set(0, cy, cz); camera.lookAt(0, 0, lz); return; }
   const sr = safeRect();
   const boxes = towerWorldBoxes();
-  const zmax = +(Q.get('zmax') || 15.5 * SPACING);
-  const AX = 26.5, AZ = L + 1.2;
+  const nearKing = boxes.find(o => o.e.king && o.e.team === 0);
+  const AX = 26.5 * XK;
   const groundPts = [[-AX, 0], [AX, 0]].map(([x, z]) => new THREE.Vector3(x, 0, z));
-  const place = d => { camera.position.copy(CAM_TARGET).addScaledVector(CAM_DIR, d); camera.lookAt(CAM_TARGET); camera.updateMatrixWorld(); camera.updateProjectionMatrix(); };
+  // place the camera at distance d, then slide the view along z until the near king's base sits on the bottom of the safe rect
+  const place = d => {
+    let z = CAM_TARGET.z;
+    for (let i = 0; i < 60; i++) {
+      const tg = new THREE.Vector3(0, 0, z);
+      camera.position.copy(tg).addScaledVector(CAM_DIR, d); camera.lookAt(tg); camera.updateMatrixWorld(); camera.updateProjectionMatrix();
+      if (!nearKing) break;
+      const err = sr.b - projectBox(nearKing.box).maxy;
+      if (Math.abs(err) < .5) break;
+      z += (err > 0 ? -1 : 1) * Math.min(3, Math.abs(err) / 12);
+    }
+  };
   const fits = d => {
     place(d);
-    let mnx = 1e9, mxx = -1e9, mny = 1e9, mxy = -1e9;
-    for (const { box } of boxes) { const b = projectBox(box); mnx = Math.min(mnx, b.minx); mxx = Math.max(mxx, b.maxx); mny = Math.min(mny, b.miny); mxy = Math.max(mxy, b.maxy); }
-    if (mnx < sr.l || mxx > sr.r || mxy - mny > sr.b - sr.t) return false;   // vertical: only the SPAN must fit, the view is slid afterwards
+    let mnx = 1e9, mxx = -1e9, mny = 1e9;
+    for (const { box } of boxes) { const b = projectBox(box); mnx = Math.min(mnx, b.minx); mxx = Math.max(mxx, b.maxx); mny = Math.min(mny, b.miny); }
+    if (mnx < sr.l || mxx > sr.r || mny < sr.t) return false;   // width and the far king's top must fit; the near king is pinned to the bottom
     for (const p of groundPts) {
       const v = p.clone().project(camera), sx = (v.x + 1) / 2 * innerWidth;
       if (sx < sr.l || sx > sr.r) return false;
@@ -111,7 +109,7 @@ function fitCameraOnce() {
   };
   let lo = 16, hi = 700;
   if (!fits(hi)) { place(hi); return; }
-  for (let i = 0; i < 26; i++) { const mid = (lo + hi) / 2; if (fits(mid)) hi = mid; else lo = mid; }
+  for (let i = 0; i < 24; i++) { const mid = (lo + hi) / 2; if (fits(mid)) hi = mid; else lo = mid; }
   place(hi);
 }
 
@@ -169,10 +167,11 @@ function updateFlames(dt) {
 const ents = [];
 const choiceEl = document.getElementById('choice');
 let pendingTower = null, pendingTimer = 0;
+let surgeShown = false;
 let mana = [10, 10], crowns = [0, 0], time = 0, over = false, winner = -1;
 
 function towerAt(team, king, side = 1) {
-  const x0 = king ? 0 : side * 23;
+  const x0 = king ? 0 : side * 23 * XK;
   const z0 = (team === 0 ? 1 : -1) * (king ? 20 : 15.5) * SPACING;
   const variant = king ? null : ((team === 0 ? side > 0 : side < 0) ? 'archer' : 'mage');
   const e = {
@@ -572,8 +571,11 @@ function aiStep(dt, team = 1) {
 function step(dt) {
   if (over) return;
   time += dt;
-  mana[0] = Math.min(10, mana[0] + dt * .36);
-  mana[1] = Math.min(10, mana[1] + dt * .36 * LV[LEVEL].mana);
+  const SURGE = time >= DUR - 60 ? 2 : 1;   // final minute: double mana income
+  if (SURGE === 2 && !surgeShown) { surgeShown = true; const s = document.getElementById('surge'); if (s) { s.classList.add('on'); setTimeout(() => s.classList.remove('on'), 2600); } }
+  const sgEl = document.getElementById('manawrap'); if (sgEl) sgEl.classList.toggle('surge', SURGE === 2);
+  mana[0] = Math.min(10, mana[0] + dt * .36 * SURGE);
+  mana[1] = Math.min(10, mana[1] + dt * .36 * LV[LEVEL].mana * SURGE);
   for (const e of ents) {
     if (e.dead) continue;
     if (e.tower) {
@@ -789,7 +791,7 @@ window.__dbg = {
     ents.length = 0;
     for (const t of [0, 1]) { towerAt(t, false, -1); towerAt(t, false, 1); towerAt(t, true); }
     for (const f of FLAMES) scene.remove(f.grp); FLAMES.length = 0;
-    mana = [10, 10]; crowns = [0, 0]; time = 0; over = false; winner = -1;
+    surgeShown = false; mana = [10, 10]; crowns = [0, 0]; time = 0; over = false; winner = -1;
     deck = DECK.slice().sort(() => Math.random() - .5); hand = deck.splice(0, 4);
     flameReady = 1; flameT = 0; flameArmed = false; aiT = 1.5;
     document.getElementById('msg').classList.remove('on');

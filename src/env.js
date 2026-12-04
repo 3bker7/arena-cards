@@ -10,17 +10,18 @@ const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 const rr = (a, b) => a + rnd() * (b - a);
 
 const SP = new URLSearchParams(location.search).get('spacing') === 'old' ? 1 : (+new URLSearchParams(location.search).get('spacing') || (innerWidth / innerHeight < .9 ? 3.4 : 1.34));
+export const XK = +(new URLSearchParams(location.search).get('xk') || (innerWidth / innerHeight < .9 ? .76 : 1));   // arena width scale (portrait narrower)
 const ZK = SP / 2.1;   // scenery that was placed for the 2.1 field is spread along the longer one
 const AZ_ARENA = 20 * SP + .4;
-const TOWERS = [[-23, 15.5], [23, 15.5], [-23, -15.5], [23, -15.5], [0, 20], [0, -20]].map(([x, z]) => [x, z * SP]);
+const TOWERS = [[-23, 15.5], [23, 15.5], [-23, -15.5], [23, -15.5], [0, 20], [0, -20]].map(([x, z]) => [x * XK, z * SP]);
 
 // ---- terrain: river with fords, lakes, forest ----
 export const RIVER_HW = 2.1;                       // deep water half-width
 export const riverC = x => 1.8 * Math.sin(x * .09); // gentle meander of the river centreline
-export const CROSSINGS = [-23, 0, 23];             // stone fords, one per lane
+export const CROSSINGS = [-23 * XK, 0, 23 * XK];             // stone fords, one per lane
 export const CROSS_HW = 2.6;                       // walkable half-width of a ford
-export const LAKES = [[-15, -9 * ZK, 3.6], [15, 9 * ZK, 3.6]];
-export const FORESTS = [[-20, 12 * ZK, 3.8], [20, -12 * ZK, 3.8], [-20, -26 * ZK / 1.4, 3.6], [20, 26 * ZK / 1.4, 3.6]];  // in-arena clusters: concealment
+export const LAKES = [[-15 * XK, -9 * ZK, 3.6], [15 * XK, 9 * ZK, 3.6]];
+export const FORESTS = [[-20 * XK, 12 * ZK, 3.8], [20 * XK, -12 * ZK, 3.8], [-20 * XK, -26 * ZK / 1.4, 3.6], [20 * XK, 26 * ZK / 1.4, 3.6]];  // in-arena clusters: concealment
 export function inRiver(x, z) {
   for (const cx of CROSSINGS) if (Math.abs(x - cx) < CROSS_HW) return false;
   return Math.abs(z - riverC(x)) < RIVER_HW;
@@ -196,7 +197,7 @@ export async function loadEnv(scene, renderer) {
 
   // arena boundary: a low ruined curb so the map edge is visible and the towers sit on it
   const curbMat = new THREE.MeshStandardMaterial({ color: 0x8d867a, roughness: 1 });
-  const AX = 26.5, AZ = AZ_ARENA;
+  const AX = 26.5 * XK, AZ = AZ_ARENA;
   // no painted curb: the arena is delimited by the ground itself, a lighter trodden-earth field with a soft darker rim
   {
     const cw = 256, ch = 512, cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
@@ -313,7 +314,7 @@ export async function loadEnv(scene, renderer) {
   }
 
   // natural arena edge: a wild forest-and-rock belt just outside the curb
-  const AX2 = 26.5, AZ2 = AZ_ARENA;
+  const AX2 = 26.5 * XK, AZ2 = AZ_ARENA;
   for (let i = 0; i < 22; i++) {
     const a = (i / 22) * Math.PI * 2 + rr(-.05, .05);
     const near = Math.sin(a) > .25;             // camera side: keep it low and further out so the near towers stay readable

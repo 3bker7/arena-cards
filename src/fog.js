@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 
 const _SP = new URLSearchParams(location.search).get('spacing') || (innerWidth / innerHeight < .9 ? 3.4 : 1.34), _K = +_SP / 2.1;
-export const BRUSH = [[14, -7 * _K, 4.2], [-5, 10.5 * _K, 3.4], [5, -10.5 * _K, 3.4], [-14, 11 * _K, 3.0], [14, -11 * _K, 3.0]];
+const _X = +(new URLSearchParams(location.search).get('xk') || (innerWidth / innerHeight < .9 ? .76 : 1));
+export const BRUSH = [[14 * _X, -7 * _K, 4.2], [-5 * _X, 10.5 * _K, 3.4], [5 * _X, -10.5 * _K, 3.4], [-14 * _X, 11 * _K, 3.0], [14 * _X, -11 * _K, 3.0]];
 export const FOG_ON = true;
 
 function softCircle(size, inner, color) {
