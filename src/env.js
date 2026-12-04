@@ -143,10 +143,10 @@ export async function loadEnv(scene, renderer) {
       for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) g.drawImage(diff.image, i * t, j * t, t, t);
     } else { g.fillStyle = '#7a7a52'; g.fillRect(0, 0, S, S); }
     const grad = g.createRadialGradient(S / 2, S / 2, S * .06, S / 2, S / 2, S * .46);
-    grad.addColorStop(0, 'rgba(178,168,120,.92)');
-    grad.addColorStop(.45, 'rgba(150,152,102,.85)');
-    grad.addColorStop(.75, 'rgba(92,104,66,.9)');
-    grad.addColorStop(1, 'rgba(58,70,44,.96)');
+    grad.addColorStop(0, 'rgba(146,164,96,.92)');
+    grad.addColorStop(.45, 'rgba(120,146,84,.88)');
+    grad.addColorStop(.75, 'rgba(74,96,56,.92)');
+    grad.addColorStop(1, 'rgba(40,52,32,.97)');
     g.globalCompositeOperation = 'multiply';
     g.fillStyle = grad; g.fillRect(0, 0, S, S);
     g.globalCompositeOperation = 'source-over';
@@ -156,13 +156,13 @@ export async function loadEnv(scene, renderer) {
       gr.addColorStop(0, col.replace('ALPHA', .55)); gr.addColorStop(1, col.replace('ALPHA', 0));
       g.fillStyle = gr; g.beginPath(); g.arc(PX(x), PZ(z), R, 0, 6.284); g.fill();
     };
-    for (let i = 0; i < 220; i++) {
+    for (let i = 0; i < 180; i++) {
       const a = rnd() * 6.283, rad = (22 + rnd() * 26) * (rnd() < .5 ? .78 : 1.12);
       blob(Math.cos(a) * rad * .72, Math.sin(a) * rad * 1.5, rr(4, 11), rr(5, 14), 'rgba(74,86,52,ALPHA)');
     }
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 42; i++) {
       const a = rnd() * 6.283, rad = rnd() * 20;
-      blob(Math.cos(a) * rad * .7, Math.sin(a) * rad * 1.6, rr(3, 9), rr(4, 12), 'rgba(168,158,112,ALPHA)');
+      blob(Math.cos(a) * rad * .7, Math.sin(a) * rad * 1.6, rr(2.5, 6), rr(3, 8), 'rgba(150,146,98,ALPHA)');
     }
     for (let x = -70; x <= 70; x += .8) {
       const cz = riverC(x);
@@ -171,11 +171,11 @@ export async function loadEnv(scene, renderer) {
       }
     }
     for (const cx of CROSSINGS) {
-      const wHalf = 2.6;
+      const wHalf = 2.2;
       const gr = g.createLinearGradient(PX(cx - wHalf), 0, PX(cx + wHalf), 0);
-      gr.addColorStop(0, 'rgba(150,132,96,0)'); gr.addColorStop(.18, 'rgba(146,126,90,.55)');
-      gr.addColorStop(.38, 'rgba(112,90,60,.9)'); gr.addColorStop(.5, 'rgba(96,76,50,.95)');
-      gr.addColorStop(.62, 'rgba(112,90,60,.9)'); gr.addColorStop(.82, 'rgba(146,126,90,.55)'); gr.addColorStop(1, 'rgba(150,132,96,0)');
+      gr.addColorStop(0, 'rgba(150,132,96,0)'); gr.addColorStop(.18, 'rgba(146,126,90,.34)');
+      gr.addColorStop(.38, 'rgba(116,96,64,.62)'); gr.addColorStop(.5, 'rgba(104,84,56,.7)');
+      gr.addColorStop(.62, 'rgba(116,96,64,.62)'); gr.addColorStop(.82, 'rgba(146,126,90,.34)'); gr.addColorStop(1, 'rgba(150,132,96,0)');
       g.fillStyle = gr; g.fillRect(PX(cx - wHalf), PZ(-AZ_ARENA - 3), PX(cx + wHalf) - PX(cx - wHalf), PZ(AZ_ARENA + 3) - PZ(-AZ_ARENA - 3));
       for (const rut of [-1.05, 1.05]) {
         const rg = g.createLinearGradient(PX(cx + rut - .45), 0, PX(cx + rut + .45), 0);
@@ -425,6 +425,9 @@ export async function loadEnv(scene, renderer) {
   const geos = {}, treeMats = {}, treeMatsFar = {};
   for (const k in SPECIES) { geos[k] = mergeGeometries(SPECIES[k]().map(g => g.index ? g.toNonIndexed() : g), false); treeMats[k] = []; treeMatsFar[k] = []; }
   // a lane is sacred: no trunk or crown inside a lane corridor or on a tower pad
+  const RX = 29 * XK, RZ = AZ_ARENA + 3;
+  const clearK = (a) => 1 + .2 * Math.sin(a * 3 + 1.1) + .13 * Math.sin(a * 7 + 2.3) + .07 * Math.sin(a * 11 + .4);
+  const clearDist = (x, z) => { const a = Math.atan2(z / RZ, x / RX); return Math.hypot(x / RX, z / RZ) / clearK(a); };
   const laneClear = (x, z) => {
     for (const cx of CROSSINGS) if (Math.abs(x - cx) < 5.0) return false;
     for (const [tx, tz] of TOWERS) if (Math.hypot(x - tx, z - tz) < 6.2) return false;
@@ -432,15 +435,18 @@ export async function loadEnv(scene, renderer) {
     return true;
   };
   const TREE_SCALE = .58;   // half size, many more of them: canopy mass instead of chunky props
+  const farGeo = mergeGeometries([...trunk(.17, 1.7, .03, 0x3a2c1e), blob(.85, 0, 2.2, 0, 0x2a4a28, .9)], false);
+  geos.far = farGeo; treeMats.far = []; treeMatsFar.far = [];
   const pine = (x, z, s, far, forceKind, y = 0) => {
     const r = trnd();
     const kind = forceKind || (r < .32 ? 'oak' : r < .6 ? 'fir' : r < .74 ? 'birch' : r < .82 ? 'dead' : 'bush');
+    const farOnly = forceKind === 'far';
     const hk = Math.pow(trnd(), 2.4);                      // mostly short and mid, a few emergents
     const sc = s * TREE_SCALE * (.55 + hk * 1.5 + trnd() * .3);
     const q = new THREE.Quaternion().setFromEuler(new THREE.Euler((trnd() - .5) * .08, trnd() * 6.283, (trnd() - .5) * .08));
     const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(sc * (.88 + trnd() * .24), sc * (.82 + trnd() * .5), sc * (.88 + trnd() * .24)));
     (far ? treeMatsFar : treeMats)[kind].push(m);
-    if (kind !== 'bush' && trnd() < .5) {                    // understory: growth at the base, not bare ground
+    if (!farOnly && kind !== 'bush' && trnd() < .5) {                    // understory: growth at the base, not bare ground
       const a2 = trnd() * 6.283, r2 = sc * (.5 + trnd() * 1.1);
       pine(x + Math.cos(a2) * r2, z + Math.sin(a2) * r2, s * .42, far, 'bush', y);
     }
@@ -520,6 +526,22 @@ export async function loadEnv(scene, renderer) {
       pine(fx + rr(-2, 2), fz + rr(-2, 2), rr(.6, 1.2));
     }
     if (rnd() < .12) add('boulder_01', bx + rr(-4, 4), bz + rr(-4, 4), rr(.9, 1.6), rnd() * 6.283, false);
+  }
+
+  for (let i = 0; i < 3200; i++) {
+    const a = rnd() * 6.283, r = 1 + Math.pow(rnd(), .72) * 2.4;
+    const x = Math.cos(a) * RX * r, z = Math.sin(a) * RZ * r;
+    if (Math.abs(x) > 180 || Math.abs(z) > 180) continue;
+    const d = clearDist(x, z);
+    if (d < 1) continue;
+    if (rnd() > Math.max(.05, 1.25 - d * .5)) continue;
+    pine(x, z, rr(.75, 1.6) * (1 - Math.min(.45, (d - 1) * .22)), true, 'far');
+  }
+  for (let i = 0; i < 120; i++) {
+    const a = rnd() * 6.283, d = .82 + rnd() * .22;
+    const x = Math.cos(a) * RX * d * clearK(a), z = Math.sin(a) * RZ * d * clearK(a);
+    if (!laneClear(x, z)) continue;
+    pine(x, z, rr(.7, 1.3), clearDist(x, z) > 1);
   }
 
   instanced('pine_sapling_small', pineMats, true);
