@@ -43,6 +43,7 @@ const DET = {};
 // generated face: mapped as a curved patch on the front of the head sphere rather than wrapped
 // round the whole sphere, so the eyes and mouth land where the head geometry expects them
 const FACE_TEX = (() => { const t = new THREE.TextureLoader().load(assetURL('tex/face_warrior.jpg')); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; })();
+export const UNIT_SCALE = +(new URLSearchParams(location.search).get('ub') || 5.0);   // one global unit scale, read by the spawn animation too
 const DET_OF = {
   knight: 'plate', bulwark: 'plate', lancer: 'cloth', giant: 'cloth', goblins: 'cloth',
   shadow: 'cloth', archers: 'leather', bomber: 'leather', reaper: 'scale',
@@ -187,6 +188,123 @@ const KIT = {
   bomber:  { helm: 'cap', shield: 'none', weapon: 'bomb', satchel: true },
   goblins: { helm: 'point', shield: 'none', weapon: 'dagger' }
 };
+
+// ---- authored knight: layered plate, mail, cloth and a modelled face, on the shared rig.
+// built as real geometry per bone, then merged per (bone, material) so a fully dressed knight
+// costs a handful of draw calls instead of forty.
+function dressKnight(model) {
+  model.updateMatrixWorld(true);
+  const bones = {};
+  model.traverse(o => { if (o.isBone) bones[o.name.replace(/^mixamorig:?/, '')] = o; });
+  model.traverse(o => { if (o.name && /visor/i.test(o.name)) o.visible = false; });
+  const KS = 0.60;
+  const W = n => bones[n] ? bones[n].getWorldPosition(new THREE.Vector3()) : null;
+  const head = W('Head'), S2 = W('Spine2'), spine = W('Spine'), hips = W('Hips');
+  const RH = W('RightHand'), LH = W('LeftHand');
+  const steel = new THREE.MeshStandardMaterial({ color: 0xc9d3e2, metalness: .82, roughness: .34, map: DET.plate });
+  const steelDark = new THREE.MeshStandardMaterial({ color: 0x8d97a8, metalness: .78, roughness: .46, map: DET.plate });
+  const mail = new THREE.MeshStandardMaterial({ color: 0x6b6f78, metalness: .7, roughness: .62, map: DET.scale });
+  const cloth = new THREE.MeshStandardMaterial({ color: 0x8d2b32, roughness: .95, map: DET.cloth, side: THREE.DoubleSide });
+  const leather = new THREE.MeshStandardMaterial({ color: 0x4a3527, roughness: .88, map: DET.leather });
+  const skin = new THREE.MeshStandardMaterial({ color: 0xc99a74, roughness: .72, map: DET.skin });
+  const faceMat = new THREE.MeshStandardMaterial({ map: FACE_TEX, roughness: .74, metalness: 0 });
+  const buckets = new Map();
+  const add = (boneName, geo, mat, pos, quat) => {
+    const b = bones[boneName]; if (!b || !pos) return;
+    b.updateMatrixWorld(true);
+    const bw = b.getWorldPosition(new THREE.Vector3());
+    const p2 = bw.clone().addScaledVector(pos.clone().sub(bw), KS);
+    const q = quat ? quat.clone() : new THREE.Quaternion();
+    const wm = new THREE.Matrix4().compose(p2, q, new THREE.Vector3(KS, KS, KS));
+    const lm = new THREE.Matrix4().copy(b.matrixWorld).invert().multiply(wm);
+    const g = geo.clone().applyMatrix4(lm);
+    const key = boneName + '|' + mat.uuid;
+    if (!buckets.has(key)) buckets.set(key, { bone: boneName, mat, geos: [] });
+    buckets.get(key).geos.push(g);
+  };
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const seg = (b1, b2, r1, r2, mat, inset1, inset2) => {
+    const p1 = W(b1), p2 = W(b2); if (!p1 || !p2) return;
+    const a = p1.clone().lerp(p2, inset1 || 0), b = p2.clone().lerp(p1, inset2 || 0);
+    const dir = b.clone().sub(a), len = dir.length() * KS;
+    const q = new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), dir.clone().normalize());
+    add(b1, new THREE.CylinderGeometry(r1, r2, len, 10), mat, a.clone().lerp(b, .5), q);
+  };
+  const at = (bone, geo, mat, p, eul) => add(bone, geo, mat, p, eul ? new THREE.Quaternion().setFromEuler(eul) : null);
+
+  if (head) {
+    const H = (dx, dy, dz) => V(head.x + dx, head.y + dy, head.z + dz);
+    // skull and a modelled face: brow ridge, nose, cheekbones, jaw. the generated face map
+    // sits on a curved patch across the front so eyes and mouth land on the geometry.
+    at('Head', new THREE.SphereGeometry(.132, 18, 14), skin, H(0, .12, .01));
+    at('Head', new THREE.BoxGeometry(.19, .034, .055), skin, H(0, .178, .098), new THREE.Euler(-.18, 0, 0));
+    at('Head', new THREE.BoxGeometry(.05, .075, .06), skin, H(0, .125, .128), new THREE.Euler(.16, 0, 0));
+    for (const s2 of [-1, 1]) at('Head', new THREE.SphereGeometry(.042, 10, 8), skin, H(s2 * .072, .132, .092));
+    at('Head', new THREE.BoxGeometry(.15, .075, .10), skin, H(0, .058, .072), new THREE.Euler(.12, 0, 0));
+    at('Head', new THREE.SphereGeometry(.136, 20, 18, Math.PI / 2 - .60, 1.20, .95, 1.24), faceMat, H(0, .12, .01));
+    // open-faced sallet: dome, brim, cheek plates, nose guard, crest and a cloth plume
+    at('Head', new THREE.SphereGeometry(.158, 18, 12, 0, Math.PI * 2, 0, Math.PI * .58), steel, H(0, .135, -.005));
+    at('Head', new THREE.CylinderGeometry(.166, .170, .028, 18), steelDark, H(0, .142, -.005));
+    for (const s2 of [-1, 1]) at('Head', new THREE.BoxGeometry(.05, .13, .13), steel, H(s2 * .118, .105, .012));
+    at('Head', new THREE.BoxGeometry(.036, .12, .032), steel, H(0, .118, .138), new THREE.Euler(.12, 0, 0));
+    at('Head', new THREE.BoxGeometry(.028, .13, .10), steelDark, H(0, .215, -.02));
+    at('Head', new THREE.ConeGeometry(.055, .20, 8), cloth, H(0, .30, -.06), new THREE.Euler(-.35, 0, 0));
+    at('Head', new THREE.CylinderGeometry(.10, .115, .06, 12), mail, H(0, -.005, 0));
+  }
+  if (S2) {
+    const T = (dx, dy, dz) => V(S2.x + dx, S2.y + dy, S2.z + dz);
+    at('Spine2', new THREE.CylinderGeometry(.195, .180, .26, 14), steel, T(0, -.02, 0));
+    at('Spine2', new THREE.BoxGeometry(.055, .24, .06), steel, T(0, -.02, .152));
+    at('Spine2', new THREE.BoxGeometry(.30, .26, .05), steelDark, T(0, -.03, -.145));
+    for (const s2 of [-1, 1]) {
+      at('Spine2', new THREE.SphereGeometry(.112, 14, 10, 0, Math.PI * 2, 0, Math.PI * .62), steel, T(s2 * .20, .065, 0));
+      at('Spine2', new THREE.CylinderGeometry(.108, .095, .042, 12), steel, T(s2 * .225, -.025, 0), new THREE.Euler(0, 0, s2 * .22));
+      at('Spine2', new THREE.CylinderGeometry(.098, .085, .038, 12), steelDark, T(s2 * .238, -.075, 0), new THREE.Euler(0, 0, s2 * .3));
+    }
+    at('Spine2', new THREE.PlaneGeometry(.42, .58), cloth, T(0, -.26, -.20), new THREE.Euler(.14, 0, 0));
+  }
+  if (spine) {
+    const S = (dx, dy, dz) => V(spine.x + dx, spine.y + dy, spine.z + dz);
+    at('Spine', new THREE.CylinderGeometry(.180, .168, .22, 14), mail, S(0, -.03, 0));
+    for (let i = 0; i < 3; i++) at('Spine', new THREE.CylinderGeometry(.176 + i * .004, .182 + i * .004, .045, 14), steel, S(0, -.16 - i * .05, 0));
+    at('Spine', new THREE.BoxGeometry(.215, .30, .022), cloth, S(0, -.05, .155));
+    at('Spine', new THREE.BoxGeometry(.215, .26, .022), cloth, S(0, -.05, -.152));
+  }
+  if (hips) at('Hips', new THREE.TorusGeometry(.175, .028, 6, 16), leather, V(hips.x, hips.y + .03, hips.z), new THREE.Euler(Math.PI / 2, 0, 0));
+  for (const s2 of ['Left', 'Right']) {
+    const S = s2 === 'Left';
+    seg(s2 + 'Arm', s2 + 'ForeArm', .072, .062, steel, .12, .10);
+    seg(s2 + 'ForeArm', s2 + 'Hand', .064, .054, steelDark, .10, .06);
+    const el = W(s2 + 'ForeArm'); if (el) at(s2 + 'Arm', new THREE.SphereGeometry(.070, 10, 8), steel, V(el.x, el.y, el.z));
+    const hd = W(s2 + 'Hand'); if (hd) at(s2 + 'Hand', new THREE.BoxGeometry(.095, .10, .115), leather, V(hd.x, hd.y + .01, hd.z + .02));
+    seg(s2 + 'UpLeg', s2 + 'Leg', .098, .085, steel, .10, .12);
+    seg(s2 + 'Leg', s2 + 'Foot', .082, .072, steelDark, .10, .10);
+    const kn = W(s2 + 'Leg'); if (kn) at(s2 + 'UpLeg', new THREE.SphereGeometry(.082, 10, 8), steel, V(kn.x, kn.y, kn.z));
+    const ft = W(s2 + 'Foot'); if (ft) at(s2 + 'Foot', new THREE.BoxGeometry(.115, .085, .21), steel, V(ft.x, ft.y + .015, ft.z + .045));
+  }
+  if (LH) {
+    const L = (dx, dy, dz) => V(LH.x + dx, LH.y + dy, LH.z + dz);
+    const kg = new THREE.CylinderGeometry(.03, .27, .64, 4); kg.scale(1, 1, .24); kg.rotateY(Math.PI / 4);
+    at('LeftHand', kg, steel, L(-.05, .06, .10));
+    at('LeftHand', new THREE.TorusGeometry(.205, .022, 6, 14), steelDark, L(-.05, .18, .11), new THREE.Euler(0, Math.PI / 2, 0));
+    at('LeftHand', new THREE.SphereGeometry(.05, 10, 8), steelDark, L(-.05, .06, .14));
+  }
+  if (RH) {
+    const R = (dx, dy, dz) => V(RH.x + dx, RH.y + dy, RH.z + dz);
+    at('RightHand', new THREE.BoxGeometry(.036, .60, .014), steel, R(0, .30, .02));
+    at('RightHand', new THREE.BoxGeometry(.20, .028, .03), steelDark, R(0, .03, .02));
+    at('RightHand', new THREE.CylinderGeometry(.019, .019, .11, 8), leather, R(0, -.04, .02));
+    at('RightHand', new THREE.SphereGeometry(.034, 8, 6), steelDark, R(0, -.10, .02));
+  }
+  for (const { bone, mat, geos } of buckets.values()) {
+    const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
+    if (!merged) continue;
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.castShadow = true; mesh.userData.dress = true;
+    bones[bone].add(mesh);
+  }
+}
+
 function dressUnit(model, root, type) {
   const K = KIT[type]; if (!K) return;
   root.updateMatrixWorld(true);
@@ -207,6 +325,7 @@ function dressUnit(model, root, type) {
     mesh.scale.multiplyScalar(KS);
     mesh.castShadow = true; mesh.userData.dress = true; b.add(mesh); return mesh;
   };
+  if (type === 'knight') { dressKnight(model); return; }
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
   const head = wp('Head'), RH = wp('RightHand'), LH = wp('LeftHand'), S2 = wp('Spine2'), hips = wp('Hips');
   model.traverse(o => { if (o.name && /visor/i.test(o.name)) o.visible = false; });
@@ -435,7 +554,7 @@ export function buildUnit(type, team) {
   if (type === 'thunderbird') { kit(new THREE.ConeGeometry(.5, 1.2, 4), MET(0x7fb6ff, 0x224488, .5), 0, 1.3, 0, Math.PI / 2, 0, 0); body.position.y = 1.6; }
 
   let gm = 1;
-  const UNIT_BOOST = +(new URLSearchParams(location.search).get('ub') || 3.6);   // measured against the camera fit, see ?ub=
+  const UNIT_BOOST = UNIT_SCALE;
   const CASTERS_ON = new URLSearchParams(location.search).has('casters');   // off by default: blocky toy style clashes with the soldier body, needs a style decision
   const SOLDIER = ['knight', 'lancer', 'bulwark', 'giant', 'reaper', 'bomber', 'goblins', 'shadow', 'archers'].concat(CASTERS_ON ? [] : ['mender', 'wizard', 'frost']);
   // casters use their own CC0 rigs (Vuena blocky pack, one shared skeleton): wizard, frost witch (princess), mender (hero)

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CARDS, DECK, PORTRAITS, TEAM, buildUnit, buildTower, loadModels, makePortraits } from './units.js';
+import { CARDS, DECK, PORTRAITS, TEAM, UNIT_SCALE, buildUnit, buildTower, loadModels, makePortraits } from './units.js';
 import { FX, ring, updateRings } from './fx.js';
 import { sfx, unlockAudio } from './audio.js';
 import { loadEnv, loadProps, waterAt, dryPoint, riverC, CROSSINGS, CROSS_HW, RIVER_HW, FORESTS, LAKES, XK, setSceneryDensity, setTreeDensity, setPropBudget } from './env.js';
@@ -40,6 +40,31 @@ scene.background = new THREE.Color(0x93a9bd);
 scene.fog = new THREE.Fog(0xa9bdd2, 170, 340);
 
 const camera = new THREE.PerspectiveCamera(46, innerWidth / innerHeight, 1, 1200);
+// ---------- impact: floating damage numbers, hit flash, recoil and camera shake.
+const dmgLayer = document.createElement('div');
+dmgLayer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:60;overflow:hidden';
+document.body.appendChild(dmgLayer);
+const DMG = [];
+function dmgNumber(x, y, z, amt) {
+  if (DMG.length > 36) { const o = DMG.shift(); if (o.el.parentNode) o.el.parentNode.removeChild(o.el); }
+  const el = document.createElement('div');
+  el.textContent = String(Math.round(amt));
+  el.style.cssText = 'position:absolute;font:800 16px/1 system-ui,-apple-system,sans-serif;color:#fff0c4;text-shadow:0 2px 4px #000c,0 0 10px #ff8a2b;transform:translate(-50%,-50%)';
+  dmgLayer.appendChild(el);
+  DMG.push({ x, y, z, t: .8, el });
+}
+function updateDmg(dt) {
+  for (let i = DMG.length - 1; i >= 0; i--) {
+    const d = DMG[i]; d.t -= dt;
+    if (d.t <= 0) { if (d.el.parentNode) d.el.parentNode.removeChild(d.el); DMG.splice(i, 1); continue; }
+    const p = new THREE.Vector3(d.x, d.y + (.8 - d.t) * 2.2, d.z).project(camera);
+    d.el.style.left = ((p.x + 1) / 2 * innerWidth).toFixed(1) + 'px';
+    d.el.style.top = ((1 - p.y) / 2 * innerHeight).toFixed(1) + 'px';
+    d.el.style.opacity = String(Math.min(1, d.t * 2.4));
+  }
+}
+let camShake = 0;
+
 const CAM_TARGET = new THREE.Vector3(0, 0, 1);
 // default elevation 38 degrees above the horizontal: three-quarter view, slightly raised
 // CAMERA TILT. Landscape 38 degrees (Ahmed's setting). Portrait 46 degrees, picked by the builder on 2:34 PM
@@ -327,7 +352,13 @@ function killDefender(e) {
 function damage(e, amt, src) {
   if (e.dead || over) return;
   if (kingLocked(e)) return;
-  if (e.tower) { e.seenDmg = true; e.hitT = HIT_T; e.shakeAmp = Math.min(.16, e.shakeAmp + .05 + amt / 1400); }
+  if (e.tower) { e.seenDmg = true; e.hitT = HIT_T; e.shakeAmp = Math.min(.16, e.shakeAmp + .05 + amt / 1400); camShake = Math.min(.5, camShake + amt / 900 + .05); }
+  else if (e.obj) {
+    e.flashT = .16;
+    const hy = e.obj.position.y + 1.5 + (e.C && e.C.scale ? e.C.scale : 1) * 1.1;
+    dmgNumber(e.x, hy, e.z, amt);
+    FX.burst(e.x, 1.3 + hy * .35, e.z, 0xffd9a0, 3, 2.6, .28, .5);
+  }
   if (e.C && e.C.shield && src && src.C && src.C.ranged) amt *= .45;
   if (e.tower && !e.king && !e.gateBroken) {
     e.gateHp -= amt;
@@ -445,6 +476,7 @@ function attack(e, tgt) {
   if (!(e.team === 1 && e.obj && !e.obj.visible)) sfx(C.dmg >= 120 || C.bomb ? 'hitBig' : 'hit', .07);
   e.revealT = 1.1;
   e.cd = C.cd; e.atkT = .18;
+  if (e.obj && tgt) { const dx = e.x - tgt.x, dz = e.z - tgt.z, dl = Math.hypot(dx, dz) || 1; e.recoil = { x: dx / dl * .28, z: dz / dl * .28, t: .16 }; }
   let dmg = C.dmg;
   if (C.charge && e.moved > 5) dmg *= 1.6;
   if (C.ambush && !e.usedAmbush) { dmg *= 1.7; e.usedAmbush = true; }
@@ -486,7 +518,7 @@ function updateHidden(e, dt) {
 const CONCEAL = BRUSH.concat(FORESTS);
 function stepUnit(e, dt) {
   if (e.dead) return;
-  if (e.spawn > 0) { e.spawn -= dt; const k = Math.max(0, Math.min(1, 1 - e.spawn / .35)); e.obj.scale.setScalar((e.C.scale || 1) * k); if (e.spawn <= 0) e.obj.scale.setScalar(e.C.scale || 1); return; }
+  if (e.spawn > 0) { e.spawn -= dt; const k = Math.max(0, Math.min(1, 1 - e.spawn / .35)); e.obj.scale.setScalar((e.C.scale || 1) * UNIT_SCALE * k); if (e.spawn <= 0) e.obj.scale.setScalar((e.C.scale || 1) * UNIT_SCALE); return; }
   if (e.stun > 0) { e.stun -= dt; return; }
   if (e.slow > 0) e.slow -= dt;
   e.cd -= dt; e.atkT = Math.max(0, e.atkT - dt);
@@ -1062,14 +1094,14 @@ function towerFx(dt) {
     e.hitT -= dt;
     if (e.hitT <= 0) {
       e.hitT = 0; e.shakeAmp = 0;
-      e.obj.position.set(e.x, 0, e.z); e.obj.scale.setScalar(1);
+      e.obj.position.set(e.x, 0, e.z); e.obj.scale.setScalar((e.C && e.C.scale || 1) * UNIT_SCALE);
       if (e.shell) { e.shell.visible = false; e.shell.material.opacity = 0; }
       continue;
     }
     const k = e.hitT / HIT_T, a = e.shakeAmp * k;
     e.obj.position.x = e.x + Math.sin(e.hitT * 110) * a;
     e.obj.position.z = e.z + Math.cos(e.hitT * 88) * a * .7;
-    e.obj.scale.setScalar(1 + k * .022);
+    e.obj.scale.setScalar((e.C && e.C.scale || 1) * UNIT_SCALE * (1 + k * .022));
     if (e.shell) { e.shell.visible = true; e.shell.material.opacity = k * .38; }
   }
 }
@@ -1206,11 +1238,36 @@ window.__quality = { level: () => qLevel, label: () => QL[qLevel].label, set: ap
 
 // ---------- loop
 const clock = new THREE.Clock();
+window.__perf = { d: [], info: null, reset() { this.d = []; } };
 function frame() {
   const dt0 = clock.getDelta(), dt = Math.min(.05, dt0);
+  if (window.__perf.d.length < 900) window.__perf.d.push(dt0 * 1000);
+  window.__perf.info = { calls: renderer.info.render.calls, tris: renderer.info.render.triangles };
   if (started) step(dt);
   qualityTick(dt0);
   towerFx(dt);
+  updateDmg(dt);
+  for (const e of ents) {
+    if (e.flashT > 0) {
+      e.flashT -= dt;
+      const k = Math.max(0, e.flashT / .16);
+      if (e.obj) e.obj.traverse(o => { if (o.isMesh && o.material && o.material.emissiveIntensity !== undefined) { o.material.emissiveIntensity = 1 + 6 * k; } });
+    }
+    if (e.recoil) {
+      e.recoil.t -= dt;
+      const k = Math.max(0, e.recoil.t / .16);
+      if (e.obj) { e.obj.position.x = e.x + e.recoil.x * k; e.obj.position.z = e.z + e.recoil.z * k; }
+      if (e.recoil.t <= 0) { e.recoil = null; if (e.obj) { e.obj.position.x = e.x; e.obj.position.z = e.z; } }
+    }
+  }
+  if (camShake > 0) {
+    camShake = Math.max(0, camShake - dt * 1.6);
+    const a = camShake * camShake * 3.2;
+    camera.position.x += (Math.random() - .5) * a;
+    camera.position.y += (Math.random() - .5) * a * .6;
+    camera.position.z += (Math.random() - .5) * a;
+    camera.updateMatrixWorld();
+  }
   renderer.render(scene, camera);
   updateBars();
   if (fpsEl) { fpsN++; fpsT += dt0; if (fpsT >= .5) { fpsEl.textContent = Math.round(fpsN / fpsT) + ' fps  ' + renderer.info.render.calls + ' calls  ' + Math.round(renderer.info.render.triangles / 1000) + 'k tris  q' + qLevel + ' ' + QL[qLevel].label; fpsN = 0; fpsT = 0; } }
@@ -1259,7 +1316,8 @@ window.__dbg = {
   },
   spawn(t, tm, x, z) { const u = spawnUnit(t, tm, x, z, 0); u.spawn = .001; return u; },
   damage(e, a) { damage(e, a, null); },
-  proj(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; }
+  proj(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; },
+  unitPx() { return ents.filter(e => !e.tower && e.obj).map(e => { const b = new THREE.Box3().setFromObject(e.obj); const p = projectBox(b); return { type: e.type, px: Math.round(p.maxy - p.miny), w: Math.round(p.maxx - p.minx) }; }); }
 };
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
