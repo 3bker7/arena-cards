@@ -37,6 +37,7 @@
   #deck .g .ic{font-size:26px;line-height:1}
   #deck .g .ic img{width:46px;height:46px;object-fit:contain}
   #deck .g .nm{font-size:10px;font-weight:700}
+  #levels{display:flex;gap:8px;margin:2px 0 6px}#levels button{font:inherit;font-weight:700;padding:8px 16px;border-radius:12px;border:2px solid #3a4a72;background:#18203a;color:#cfe0ff;cursor:pointer}#levels button.sel{border-color:#ffd34d;background:#2a2a14;color:#ffe48a}
   #startBtn{font:inherit;font-size:17px;font-weight:800;padding:12px 26px;border-radius:14px;border:0;background:linear-gradient(#ffd34d,#e0a21a);color:#2a1c00;cursor:pointer}
   #choice{position:fixed;left:0;right:0;bottom:150px;display:none;justify-content:center;z-index:15}
   #choice.on{display:flex}
@@ -62,7 +63,7 @@
 <div id="hint">اسحب البطاقة أو اضغط الكارت ثم مكان في ساحة</div>
 <div id="manabar"><div id="manawrap"><div id="mana"></div></div></div>
 <div id="hand"></div>
-<div id="deck"><h2>جهّز حراس الأبراج</h2><div class="lab">البرج الشمال (يسار)</div><div class="slotrow" data-side="-1"></div><div class="lab">البرج اليمين</div><div class="slotrow" data-side="1"></div><button id="startBtn">ابدأ المعركة</button></div>
+<div id="deck"><h2>جهّز حراس الأبراج</h2><div class="lab">البرج الشمال (يسار)</div><div class="slotrow" data-side="-1"></div><div class="lab">البرج اليمين</div><div class="slotrow" data-side="1"></div><div class="lab">الصعوبة</div><div id="levels"><button data-lv="1">سهل</button><button data-lv="2">متوسط</button><button data-lv="3">صعب</button></div><button id="startBtn">ابدأ المعركة</button></div>
 <div id="choice"><div class="box"><h2>اختر مصير البرج</h2><div class="row"><button id="chRaze">تهديم وشعلة</button><button id="chOcc">احتلال بـ 3 قوات</button></div></div></div>
 <div id="msg"><h1></h1><button id="again">العب تاني</button></div>
 <div id="load">جاري التحميل...</div>

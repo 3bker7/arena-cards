@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CARDS, DECK, PORTRAITS, TEAM, buildUnit, buildTower, loadModels, makePortraits } from './units.js';
 import { FX, ring, updateRings } from './fx.js';
+import { sfx, unlockAudio } from './audio.js';
 import { loadEnv, waterAt, dryPoint, riverC, CROSSINGS, FORESTS } from './env.js';
 import { createFog, BRUSH } from './fog.js';
 
@@ -27,7 +28,13 @@ scene.fog = new THREE.Fog(0xa9bdd2, 170, 340);
 const camera = new THREE.PerspectiveCamera(46, innerWidth / innerHeight, .5, 500);
 const CAM_TARGET = new THREE.Vector3(0, 0, 1);
 // default elevation 38 degrees above the horizontal: three-quarter view, slightly raised
-const CAM_DIR = new THREE.Vector3(0, +(Q.get('dir') || '38,48').split(',')[0], +(Q.get('dir') || '38,48').split(',')[1]).normalize();
+// CAMERA TILT. Landscape 38 degrees (Ahmed's setting). Portrait 46 degrees, picked by the builder on 2:34 PM
+// while Ahmed was away, so the arena fills more of a tall screen (measured: 54% vs 46% of height).
+// To flip portrait back to 38, set PORTRAIT_TILT_DEG = 38. Fully reversible, nothing else depends on it.
+const PORTRAIT_TILT_DEG = 46;
+const _portrait = innerWidth / innerHeight < .9;
+const _defDir = (_portrait ? (Math.tan(PORTRAIT_TILT_DEG * Math.PI / 180) * 48).toFixed(2) : '38') + ',48';
+const CAM_DIR = new THREE.Vector3(0, +(Q.get('dir') || _defDir).split(',')[0], +(Q.get('dir') || _defDir).split(',')[1]).normalize();
 function safeRect() {
   const handEl = document.getElementById('hand');
   const handH = (handEl && handEl.getBoundingClientRect().height) || 110;
@@ -221,7 +228,7 @@ function damage(e, amt, src) {
   if (e.tower && !e.king && !e.gateBroken) {
     e.gateHp -= amt;
     FX.burst(e.x, 1.4, e.z, 0xc8b48a, 4, 3, .3, .6);
-    if (e.gateHp <= 0) { e.gateHp = 0; e.gateBroken = true; breakGate(e); }
+    if (e.gateHp <= 0) { e.gateHp = 0; e.gateBroken = true; sfx('gate', .3); breakGate(e); }
     return;
   }
   if (e.tower && !e.king && e.garrison.length) {
@@ -257,6 +264,7 @@ function recomputeCrowns() {
   }
 }
 function razeTower(t) {
+  sfx('tower', .3);
   t.state = 'razed'; t.dead = true; t.owner = -1;
   t.obj.scale.set(1, .22, 1);
   const rub = new THREE.Mesh(new THREE.CylinderGeometry(t.r * 1.05, t.r * 1.25, .5, 14), new THREE.MeshStandardMaterial({ color: 0x8f887c, roughness: 1 }));
@@ -330,6 +338,7 @@ function laneTower(e) {
 
 function attack(e, tgt) {
   const C = e.C;
+  if (!(e.team === 1 && e.obj && !e.obj.visible)) sfx(C.dmg >= 120 || C.bomb ? 'hitBig' : 'hit', .07);
   e.revealT = 1.1;
   e.cd = C.cd; e.atkT = .18;
   let dmg = C.dmg;
@@ -453,16 +462,23 @@ function play(k, team, x, z) {
     castSpell(k, team, Math.max(-W, Math.min(W, x)), Math.max(-L, Math.min(L, zz)));
   }
   mana[team] -= C.cost;
+  if (C.kind === 'spell') sfx(k === 'zap' ? 'zap' : 'spell', .1); else if (team === 0) sfx('play', .05);
   return true;
 }
 
 // ---------- AI
+// difficulty: 1 easy, 2 normal, 3 hard. Saved in localStorage, ?level=1|2|3 overrides.
+let LEVEL = +(Q.get('level') || (() => { try { return localStorage.getItem('arena.level'); } catch (e) { return 0; } })() || 1);
+if (![1, 2, 3].includes(LEVEL)) LEVEL = 1;
+const LV = { 1: { think: 1.7, phase: -1, spells: false, cap: -1, mana: .85 }, 2: { think: 1.0, phase: 0, spells: true, cap: 0, mana: 1.0 }, 3: { think: .6, phase: 1, spells: true, cap: 1, mana: 1.12 } };
+function setLevel(n) { LEVEL = n; try { localStorage.setItem('arena.level', String(n)); } catch (e) { /* private mode */ } }
 let aiT = 6;
 function aiStep(dt, team = 1) {
   if (over || NOAI) return;
   aiT -= dt; if (aiT > 0) return;
   const dir = team === 0 ? 1 : -1;               // own side of the field
-  const ph = time < 60 ? 0 : time < 120 ? 1 : 2; // difficulty phase
+  const lv = LV[LEVEL];
+  const ph = Math.max(0, Math.min(2, (time < 60 ? 0 : time < 120 ? 1 : 2) + lv.phase)); // difficulty phase, shifted by level
   const M = mana[team];
   const pool = Object.keys(CARDS).filter(k => CARDS[k].cost <= M);
   if (!pool.length) { aiT = .4; return; }
@@ -476,7 +492,7 @@ function aiStep(dt, team = 1) {
   const clampX = x => Math.max(-19, Math.min(19, x));
 
   // 1. spell a cluster of three or more
-  if (spells.length && ph >= 1) {
+  if (spells.length && ph >= 1 && lv.spells) {
     for (const t of threats) {
       const cl = threats.filter(o => Math.hypot(o.x - t.x, o.z - t.z) < 3.2);
       if (cl.length >= 3) {
@@ -498,12 +514,12 @@ function aiStep(dt, team = 1) {
       return s; };
     const pick = units.slice().sort((a, b) => sc(b) - sc(a))[0];
     play(pick, team, clampX(t.x * .9 + (Math.random() - .5) * 2), clampZ(t.z + dir * 2.6));
-    aiT = (ph === 0 ? 2.4 : ph === 1 ? 1.3 : .9) + Math.random() * .8; return;
+    aiT = ((ph === 0 ? 2.4 : ph === 1 ? 1.3 : .9) + Math.random() * .8) * lv.think; return;
   }
 
   // 3. push: reinforce the lane that already has my units, else the weaker lane
   if (units.length) {
-    const cap = ph === 0 ? 2 : ph === 1 ? 4 : 6;
+    const cap = (ph === 0 ? 2 : ph === 1 ? 4 : 6) + lv.cap;
     if (mine.length >= cap) { aiT = .8; return; }
     if (M < 5 && Math.random() < .5) { aiT = .7; return; }
     let lane = 0;
@@ -513,7 +529,7 @@ function aiStep(dt, team = 1) {
     const x = clampX(lane * (15 + Math.random() * 3));
     const z = clampZ(dir * (CAPZ * .92 + Math.random() * 3));
     play(C, team, x, z);
-    aiT = (ph === 0 ? 6.4 + Math.random() * 2.6 : ph === 1 ? 3.4 + Math.random() * 1.8 : 1.8 + Math.random() * 1.2);
+    aiT = (ph === 0 ? 6.4 + Math.random() * 2.6 : ph === 1 ? 3.4 + Math.random() * 1.8 : 1.8 + Math.random() * 1.2) * lv.think;
     return;
   }
   aiT = .6;
@@ -524,7 +540,7 @@ function step(dt) {
   if (over) return;
   time += dt;
   mana[0] = Math.min(10, mana[0] + dt * .36);
-  mana[1] = Math.min(10, mana[1] + dt * .36);
+  mana[1] = Math.min(10, mana[1] + dt * .36 * LV[LEVEL].mana);
   for (const e of ents) {
     if (e.dead) continue;
     if (e.tower) {
@@ -567,6 +583,7 @@ function step(dt) {
 function end(w) {
   if (over) return;
   over = true; winner = w;
+  sfx(w === 0 ? 'win' : 'lose', .5);
   const el = document.getElementById('msg');
   el.classList.add('on');
   el.querySelector('h1').textContent = w === 0 ? '🏆 كسبت!' : w === 1 ? '💀 خسرت' : 'تعادل';
@@ -613,6 +630,7 @@ function updHUD() {
 
 // ---------- input
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit = new THREE.Vector3();
+addEventListener('pointerdown', unlockAudio, { once: true });
 renderer.domElement.addEventListener('pointerdown', ev => {
   if (over) return;
   ndc.x = (ev.clientX / innerWidth) * 2 - 1;
@@ -651,7 +669,14 @@ function applyGuards() {
     fillSlot(t, guardPick[t.side > 0 ? '1' : '-1']);
   }
 }
+function paintLevels() {
+  document.querySelectorAll('#levels button').forEach(b => {
+    b.classList.toggle('sel', +b.dataset.lv === LEVEL);
+    b.onclick = ev => { ev.preventDefault(); setLevel(+b.dataset.lv); paintLevels(); };
+  });
+}
 function buildDeckScreen() {
+  paintLevels();
   const wrap = document.getElementById('deck');
   if (!wrap) return;
   const kinds = ['archers', 'wizard', 'knight', 'giant', 'lancer', 'bulwark'];
@@ -700,7 +725,7 @@ Promise.all([envReady, modelsReady]).finally(() => {
   requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => { window.__ready = true; }, 300)));
 });
 
-window.__scene = scene; window.__portraits = PORTRAITS;
+window.__scene = scene; window.__setLevel = setLevel; window.__level = () => LEVEL; window.__portraits = PORTRAITS;
 window.__info = renderer.info;
 window.__game = { ents, mana, state: () => ({ over, crowns, t: time, winner }) };
 window.__dbg = {
