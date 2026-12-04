@@ -84,7 +84,7 @@ function fitCamera() {
 scene.add(new THREE.HemisphereLight(0xd8e6ff, 0x6a5f48, 1.75));
 const sun = new THREE.DirectionalLight(0xfff2e2, 2.5);
 sun.position.set(16, 30, 14); sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.mapSize.set(Q.has('lowshadow') ? 1024 : 2048, Q.has('lowshadow') ? 1024 : 2048);
 const sc0 = sun.shadow.camera;
 sc0.left = -48; sc0.right = 48; sc0.top = 44; sc0.bottom = -44; sc0.near = 1; sc0.far = 120;
 sun.shadow.bias = -.0008;
@@ -495,7 +495,7 @@ renderHand(); updHUD();
 fitCamera();
 document.getElementById('again').addEventListener('click', () => location.reload());
 Promise.all([envReady, modelsReady]).finally(() => {
-  try { makePortraits(Object.keys(CARDS).filter(k => CARDS[k].kind === 'unit')); renderHand(); } catch (e) { console.warn('portraits', e); }
+  if (!Q.has('noportraits')) { try { makePortraits(Object.keys(CARDS).filter(k => CARDS[k].kind === 'unit')); renderHand(); } catch (e) { console.warn('portraits', e); } }
   document.getElementById('load').style.display = 'none';
   requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => { window.__ready = true; }, 300)));
 });
