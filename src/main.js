@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CARDS, DECK, PORTRAITS, buildUnit, buildTower, loadModels, makePortraits } from './units.js';
+import { CARDS, DECK, PORTRAITS, TEAM, buildUnit, buildTower, loadModels, makePortraits } from './units.js';
 import { FX, ring, updateRings } from './fx.js';
 import { loadEnv } from './env.js';
 import { createFog, BRUSH } from './fog.js';
@@ -14,7 +14,7 @@ const NOAI = Q.has('noai');
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
 renderer.setSize(innerWidth, innerHeight);
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = !Q.has('noshadow');
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.02;
@@ -133,6 +133,8 @@ function updateFlames(dt) {
 
 // ---------- entities
 const ents = [];
+const choiceEl = document.getElementById('choice');
+let pendingTower = null, pendingTimer = 0;
 let mana = [10, 10], crowns = [0, 0], time = 0, over = false, winner = -1;
 
 function towerAt(team, king, side = 1) {
@@ -142,6 +144,7 @@ function towerAt(team, king, side = 1) {
   const e = {
     tower: true, king, side, team, x: x0, z: z0,
     hp: king ? 3600 : 2200, maxhp: king ? 3600 : 2200, r: king ? 4.2 : 3.0, cd: 0, dead: false,
+    owner: team, startTeam: team, state: 'intact',
     gateMax: king ? 0 : 650, gateHp: king ? 0 : 650, gateBroken: !!king,
     defAlive: king ? 0 : 3, defHp: king ? 0 : 240, defMax: 240, defCd: 0, defDmg: 42, defRange: 6.8,
     obj: buildTower(team, king, variant)
@@ -161,7 +164,7 @@ function spawnUnit(type, team, x, z, delay = 0) {
 }
 
 function dist(a, b) { return Math.hypot(a.x - b.x, a.z - b.z); }
-const kingLocked = (o) => !!(o.tower && o.king && ents.some(t => t.tower && !t.king && !t.dead && t.team === o.team));
+const kingLocked = (o) => !!(o.tower && o.king && ents.some(t => t.tower && !t.king && !t.dead && t.state !== 'razed' && t.owner === o.team));
 
 function breakGate(e) {
   if (e.obj && e.obj.userData.gate) e.obj.userData.gate.visible = false;
@@ -191,7 +194,7 @@ function damage(e, amt, src) {
       else { e.defHp -= left; left = 0; }
     }
     FX.burst(e.x, 3.2, e.z, 0xffd0a0, 4, 3, .3, .6);
-    if (e.defAlive <= 0) die(e, src);
+    if (e.defAlive <= 0) towerCleared(e);
     return;
   }
   e.hp -= amt;
@@ -214,6 +217,60 @@ function die(e, src) {
   }
   if (src && src.C && src.C.lifesteal && !src.dead) src.hp = Math.min(src.maxhp, src.hp + 40);
 }
+
+function recomputeCrowns() {
+  for (const team of [0, 1]) {
+    const foe = team === 0 ? 1 : 0;
+    crowns[team] = ents.filter(t => t.tower && !t.king && t.startTeam === foe && t.owner !== foe).length;
+  }
+}
+function razeTower(t) {
+  t.state = 'razed'; t.dead = true; t.owner = -1;
+  t.obj.scale.set(1, .22, 1);
+  const rub = new THREE.Mesh(new THREE.CylinderGeometry(t.r * 1.05, t.r * 1.25, .5, 14), new THREE.MeshStandardMaterial({ color: 0x8f887c, roughness: 1 }));
+  rub.position.set(t.x, .25, t.z); rub.receiveShadow = true; rub.castShadow = true; scene.add(rub);
+  for (let i = 0; i < 9; i++) {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(.45 + Math.random() * .8, .35 + Math.random() * .5, .45 + Math.random() * .8),
+      new THREE.MeshStandardMaterial({ color: 0x9c958a, roughness: 1 }));
+    const a = Math.random() * 6.283, d = t.r * (.9 + Math.random() * .8);
+    b.position.set(t.x + Math.cos(a) * d, .18, t.z + Math.sin(a) * d);
+    b.rotation.y = Math.random() * 3; b.castShadow = true; scene.add(b);
+  }
+  placeFlame(t.x, t.z);
+  if (FLAMES.length) FLAMES[FLAMES.length - 1].t = 1e9;
+  FX.burst(t.x, 2.2, t.z, 0xffc46a, 22, 8, .9, 1.3);
+  ring(scene, t.x, t.z, 0xffa040, 5, .7);
+}
+function occupyTower(t, attacker) {
+  t.state = 'occupied'; t.owner = attacker; t.team = attacker;
+  t.defAlive = 3; t.defHp = t.defMax; t.gateHp = 500; t.gateBroken = true;
+  const col = new THREE.Color(TEAM[attacker]);
+  if (t.obj.userData.gate) t.obj.userData.gate.visible = false;
+  const figs = t.obj.userData.figs || [];
+  figs.forEach(f => { f.visible = true; f.traverse(o => { if (o.isMesh && o.material && o.material.color) { o.material = o.material.clone(); if (o.geometry.type !== 'SphereGeometry' || o.material.type === 'MeshBasicMaterial') {} } }); });
+  figs.forEach(f => f.traverse(o => { if (o.isMesh && o.material && o.material.emissive) { o.material.emissive = col.clone().multiplyScalar(.25); } }));
+  const fl = t.obj.userData.flag;
+  if (fl) fl.material.color.set(col);
+  FX.burst(t.x, 3.0, t.z, TEAM[attacker], 16, 5, .6, 1.0);
+}
+function towerCleared(t) {
+  if (t.state === 'razed' || t.state === 'occupied') return;
+  t.state = 'open';
+  const attacker = t.owner === 0 ? 1 : 0;
+  recomputeCrowns();
+  if (attacker === 0) { pendingTower = t; pendingTimer = 14; choiceEl.classList.add('on'); }
+  else resolveChoice(t, Math.random() < .5 ? 'raze' : 'occupy');
+}
+function resolveChoice(t, kind) {
+  if (!t || t.state === 'razed' || t.state === 'occupied') { hideChoice(); return; }
+  const attacker = t.owner === 0 ? 1 : 0;
+  hideChoice();
+  if (kind === 'raze') razeTower(t); else occupyTower(t, attacker);
+  recomputeCrowns();
+}
+function hideChoice() { pendingTower = null; choiceEl.classList.remove('on'); }
+document.getElementById('chRaze').addEventListener('click', () => { if (pendingTower) resolveChoice(pendingTower, 'raze'); });
+document.getElementById('chOcc').addEventListener('click', () => { if (pendingTower) resolveChoice(pendingTower, 'occupy'); });
 
 function nearestFoe(e, maxD, buildingsOnly) {
   let best = null, bd = maxD;
@@ -422,6 +479,7 @@ function step(dt) {
   for (const e of ents) {
     if (e.dead) continue;
     if (e.tower) {
+      e.team = e.owner;
       if (e.defAlive > 0) {
         e.defCd -= dt;
         if (e.defCd <= 0) {
@@ -439,6 +497,7 @@ function step(dt) {
     stepUnit(e, dt);
   }
   aiStep(dt, 1);
+  if (pendingTower) { pendingTimer -= dt; if (pendingTimer <= 0) resolveChoice(pendingTower, 'raze'); }
   updateFlames(dt);
   fogTick -= dt;
   if (fogTick <= 0) {
@@ -538,7 +597,8 @@ Promise.all([envReady, modelsReady]).finally(() => {
 
 window.__game = { ents, mana, state: () => ({ over, crowns, t: time, winner }) };
 window.__dbg = {
-  play, aiStep, fitCheck,
+  play, aiStep, fitCheck, resolveChoice,
+  get pendingTower() { return pendingTower; },
   get ents() { return ents; }, get mana() { return mana; }, get hand() { return hand; }, get time() { return time; }, get over() { return over; },
   get flames() { return FLAMES; }, get flameReady() { return flameReady; }, placeFlame(x, z) { placeFlame(x, z); flameReady = 0; flameT = FLAME_CHARGE; },
   advance(n) { for (let i = 0; i < n; i++) { if (over) break; step(1 / 30); } },

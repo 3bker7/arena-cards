@@ -68,7 +68,7 @@ export function makePortraits(types) {
   r.dispose();
 }
 
-const TEAM = [0x2f7cff, 0xff3b4a];
+export const TEAM = [0x2f7cff, 0xff3b4a];
 
 export function buildUnit(type, team) {
   const C = CARDS[type], s = C.scale || 1;

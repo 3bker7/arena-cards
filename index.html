@@ -27,6 +27,14 @@
   #manabar{position:fixed;left:0;right:0;bottom:110px;display:flex;justify-content:center;z-index:5;pointer-events:none}
   #manawrap{width:min(520px,86vw);height:14px;border-radius:8px;background:#0e1420cc;border:1px solid #2b3648;overflow:hidden}
   #mana{height:100%;width:50%;background:linear-gradient(90deg,#a24bff,#d78bff);transition:width .08s}
+  #choice{position:fixed;left:0;right:0;bottom:150px;display:none;justify-content:center;z-index:15}
+  #choice.on{display:flex}
+  #choice .box{background:#0e1420f2;border:1px solid #3a4a63;border-radius:16px;padding:12px 14px;display:flex;flex-direction:column;gap:10px;align-items:center;box-shadow:0 12px 30px #000a}
+  #choice h2{margin:0;font-size:15px;font-weight:800;color:#ffd34d}
+  #choice .row{display:flex;gap:10px}
+  #choice button{font:inherit;font-size:14px;font-weight:800;padding:10px 14px;border-radius:12px;border:0;background:#243149;color:#e8eef8;cursor:pointer}
+  #choice #chOcc{background:linear-gradient(#3f6b3a,#2b4a28)}
+  #choice #chRaze{background:linear-gradient(#b03a22,#7a2314)}
   #msg{position:fixed;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:16px;z-index:20;background:#05070bb8;backdrop-filter:blur(3px)}
   #msg.on{display:flex}
   #msg h1{margin:0;font-size:44px;text-shadow:0 4px 18px #000}
@@ -43,6 +51,7 @@
 <div id="hint">اسحب البطاقة أو اضغط الكارت ثم مكان في ساحة</div>
 <div id="manabar"><div id="manawrap"><div id="mana"></div></div></div>
 <div id="hand"></div>
+<div id="choice"><div class="box"><h2>اختر مصير البرج</h2><div class="row"><button id="chRaze">تهديم وشعلة</button><button id="chOcc">احتلال بـ 3 قوات</button></div></div></div>
 <div id="msg"><h1></h1><button id="again">العب تاني</button></div>
 <div id="load">جاري التحميل...</div>
 <script type="module" src="/src/main.js"></script>
