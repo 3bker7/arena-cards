@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CARDS, DECK, PORTRAITS, TEAM, buildUnit, buildTower, loadModels, makePortraits } from './units.js';
 import { FX, ring, updateRings } from './fx.js';
 import { sfx, unlockAudio } from './audio.js';
-import { loadEnv, waterAt, dryPoint, riverC, CROSSINGS, CROSS_HW, RIVER_HW, FORESTS, LAKES, XK, setSceneryDensity, setPropBudget } from './env.js';
+import { loadEnv, loadProps, waterAt, dryPoint, riverC, CROSSINGS, CROSS_HW, RIVER_HW, FORESTS, LAKES, XK, setSceneryDensity, setPropBudget } from './env.js';
 import { createFog, BRUSH } from './fog.js';
 
 const Q = new URLSearchParams(location.search);
@@ -123,6 +123,17 @@ sun.shadow.bias = -.0008; sun.shadow.normalBias = .18;
 scene.add(sun);
 
 const BASE = import.meta.env.BASE_URL || './';
+// boot screen: real load counts from the asset loaders, plus a slow creep so it never looks stuck
+const bootEl = document.getElementById('load'), bootFill = document.getElementById('bootfill'), bootPct = document.getElementById('bootpct');
+let bootP = 6;
+const bootSet = (p) => {
+  bootP = Math.max(bootP, Math.min(100, p));
+  if (bootFill) bootFill.style.width = bootP.toFixed(0) + '%';
+  if (bootPct) bootPct.textContent = bootP.toFixed(0) + '%';
+};
+bootSet(6);
+const bootCreep = setInterval(() => bootSet(bootP + (bootP < 60 ? 1.8 : 0.5)), 200);
+THREE.DefaultLoadingManager.onProgress = (u, l, t) => { if (t > 0) bootSet(8 + 82 * (l / t)); };
 const envReady = loadEnv(scene, renderer).catch(e => console.warn('env', e));
 const modelsReady = loadModels().catch(e => console.warn('models', e));
 
@@ -1042,7 +1053,12 @@ fitCamera();
 document.getElementById('again').addEventListener('click', () => location.reload());
 Promise.all([envReady, modelsReady]).finally(() => {
   if (!Q.has('noportraits')) { try { makePortraits(Object.keys(CARDS)); renderHand(); buildDeckScreen(); } catch (e) { console.warn('portraits', e); } }
-  document.getElementById('load').style.display = 'none';
+  clearInterval(bootCreep);
+  bootSet(100);
+  // heavy scenery props stream in after the game is playable, never before
+  loadProps(scene).then(n => { console.log('props ready', n); setPropBudget(QL[qLevel].budget || 1e9); })
+    .catch(e => console.warn('props', e));
+  setTimeout(() => { if (bootEl) bootEl.classList.add('done'); }, 140);
   requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => { window.__ready = true; }, 300)));
 });
 

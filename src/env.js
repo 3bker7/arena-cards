@@ -91,6 +91,7 @@ function simplify(geo, N) {
 // scenery that can be thinned when the device cannot hold the frame rate
 export const SCENERY = [];
 export const PROPS = [];   // baked dressing meshes, biggest triangle count first
+const propQueue = [];      // prop placements queued while the terrain is built; applied when the models arrive
 export function setPropBudget(keep) {
   let left = keep;
   for (const m of PROPS) {
@@ -103,21 +104,6 @@ export function setSceneryDensity(k) {
 }
 
 export async function loadEnv(scene, renderer) {
-  const loader = new GLTFLoader();
-  const gltfs = {};
-  await Promise.all(MODELS.map(async m => {
-    try { gltfs[m] = await loader.loadAsync(assetURL(`models/${m}_1k.gltf`)); }
-    catch (e) { console.warn('env model failed', m, e); }
-  }));
-
-  let trisBefore = 0, trisAfter = 0;
-  for (const m of Object.keys(gltfs)) gltfs[m].scene.traverse(o => {
-    if (!o.isMesh || !GRID[m] || m === 'pine_sapling_small') return;
-    trisBefore += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
-    o.geometry = simplify(o.geometry, GRID[m]);
-    trisAfter += o.geometry.index.count / 3;
-  });
-  window.__envTris = [trisBefore, trisAfter];
 
   // ground
   const tl = new THREE.TextureLoader();
@@ -248,69 +234,6 @@ export async function loadEnv(scene, renderer) {
     fragmentShader: 'uniform vec3 top; uniform vec3 bot; varying float h; void main(){ gl_FragColor = vec4(mix(bot, top, clamp(h*1.35+0.18,0.0,1.0)), 1.0); }'
   }));
   scene.add(sky);
-
-  const SIZE = { boulder_01: 3.0, rock_moss_set_01: 2.4, dead_tree_trunk_02: 5.0, shrub_01: 1.5, fern_02: 1.1, wooden_barrels_01: 1.7, modular_fort_01: 4.2 };
-  const bboxCache = {};
-  const baseScale = (model) => {
-    const g = gltfs[model]; if (!g) return 1;
-    if (!bboxCache[model]) { const bb = new THREE.Box3().setFromObject(g.scene); const sz = new THREE.Vector3(); bb.getSize(sz); bboxCache[model] = Math.max(sz.x, sz.y, sz.z) || 1; }
-    return (SIZE[model] || 2) / bboxCache[model];
-  };
-  // static dressing is baked per material into a few big meshes: one draw call each instead of one per mesh
-  const baked = new Map();   // material -> geometries
-  const add = (model, x, z, s, rotY, shadow) => {
-    const g = gltfs[model]; if (!g) return;
-    const k = baseScale(model) * s;
-    const M4 = new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotY), new THREE.Vector3(k, k, k));
-    g.scene.updateMatrixWorld(true);
-    g.scene.traverse(o => {
-      if (!o.isMesh) return;
-      const geo = o.geometry.clone();
-      for (const name of Object.keys(geo.attributes)) if (!['position', 'normal', 'uv'].includes(name)) geo.deleteAttribute(name);
-      if (!geo.attributes.uv) geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(geo.attributes.position.count * 2), 2));
-      if (!geo.attributes.normal) geo.computeVertexNormals();
-      geo.applyMatrix4(new THREE.Matrix4().multiplyMatrices(M4, o.matrixWorld));
-      const ng = geo.index ? geo.toNonIndexed() : geo;
-      if (!baked.has(o.material)) baked.set(o.material, []);
-      baked.get(o.material).push(ng);
-    });
-  };
-  const bakeAll = () => {
-    for (const [mat, list] of baked) {
-      const merged = mergeGeometries(list, false); if (!merged) continue;
-      const m = new THREE.Mesh(merged, mat); m.castShadow = true; m.receiveShadow = true; scene.add(m);
-      m.userData.tri = (merged.index ? merged.index.count : merged.attributes.position.count) / 3;
-      PROPS.push(m);
-    }
-    PROPS.sort((a, b) => b.userData.tri - a.userData.tri);
-    window.__bakedMeshes = baked.size;
-  };
-
-  const place = (model, count, smin, smax, shadow) => {
-    let n = 0, guard = 0;
-    while (n < count && guard++ < count * 40) {
-      const x = rr(-30, 30), z = rr(-(AZ_ARENA - 7), AZ_ARENA - 7);
-      if (!clearOf(x, z)) continue;
-      add(model, x, z, rr(smin, smax), rnd() * Math.PI * 2, shadow); n++;
-    }
-  };
-
-  place('boulder_01', 16, .7, 1.7, true);
-  place('rock_moss_set_01', 12, .8, 1.6, true);
-  place('dead_tree_trunk_02', 8, .8, 1.4, true);
-  place('shrub_01', 18, .8, 1.4, false);
-  place('fern_02', 20, .8, 1.5, false);
-  place('wooden_barrels_01', 6, .9, 1.2, true);
-  place('modular_fort_01', 6, .9, 1.3, true);
-
-  // brush patches: real shrubs and ferns where concealment happens
-  const BRUSH = [[14, -7, 4.2], [-5, 10.5, 3.4], [5, -10.5, 3.4], [-14, 11, 3.0], [14, -11, 3.0]];
-  for (const [bx, bz, br] of BRUSH) {
-    for (let i = 0; i < 9; i++) {
-      const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * br * .92;
-      add(rnd() < .55 ? 'shrub_01' : 'fern_02', bx + Math.cos(a) * r, bz + Math.sin(a) * r, rr(1.05, 1.9), rnd() * 6.283, false);
-    }
-  }
 
   // arena boundary: a low ruined curb so the map edge is visible and the towers sit on it
   const curbMat = new THREE.MeshStandardMaterial({ color: 0x8d867a, roughness: 1 });
@@ -489,9 +412,9 @@ export async function loadEnv(scene, renderer) {
     }
     for (let i = 0; i < 4; i++) {
       const a = rnd() * 6.283, r = Math.sqrt(rnd()) * gr;
-      add(rnd() < .5 ? 'shrub_01' : 'fern_02', gx + Math.cos(a) * r, gz + Math.sin(a) * r, rr(1.1, 1.8), rnd() * 6.283, false);
+      propQueue.push([rnd() < .5 ? 'shrub_01' : 'fern_02', gx + Math.cos(a) * r, gz + Math.sin(a) * r, rr(1.1, 1.8), rnd() * 6.283, false]);
     }
-    add('dead_tree_trunk_02', gx + rr(-1, 1), gz + rr(-1, 1), rr(.8, 1.1), rnd() * 6.283, true);
+    propQueue.push(['dead_tree_trunk_02', gx + rr(-1, 1), gz + rr(-1, 1), rr(.8, 1.1), rnd() * 6.283, true]);
   }
 
   // a broken line of trees along both river banks, skipping the fords
@@ -525,7 +448,7 @@ export async function loadEnv(scene, renderer) {
       if (Math.abs(fx) < AX2 * .92 && Math.abs(fz) < AZ2 * .92) continue;
       pine(fx + rr(-2, 2), fz + rr(-2, 2), rr(.6, 1.2));
     }
-    if (rnd() < .12) add('boulder_01', bx + rr(-4, 4), bz + rr(-4, 4), rr(.9, 1.6), rnd() * 6.283, false);
+    if (rnd() < .12) propQueue.push(['boulder_01', bx + rr(-4, 4), bz + rr(-4, 4), rr(.9, 1.6), rnd() * 6.283, false]);
   }
 
   for (let i = 0; i < 3200; i++) {
@@ -544,8 +467,92 @@ export async function loadEnv(scene, renderer) {
     pine(x, z, rr(.7, 1.3), clearDist(x, z) > 1);
   }
 
-  instanced('pine_sapling_small', pineMats, true);
-  instanced('pine_sapling_small', pineMatsFar, false);
   bakeAll();
   return { ground, count: MODELS.length };
+}
+
+// scenery props are heavy (14 MB of buffers). they load after the game is playable, so the
+// opening screen and the first match never wait on them.
+export async function loadProps(scene) {
+  const loader = new GLTFLoader();
+  const gltfs = {};
+  await Promise.all(MODELS.map(async m => {
+    try { gltfs[m] = await loader.loadAsync(assetURL(`models/${m}_1k.gltf`)); }
+    catch (e) { console.warn('env model failed', m, e); }
+  }));
+  let trisBefore = 0, trisAfter = 0;
+  for (const m of Object.keys(gltfs)) gltfs[m].scene.traverse(o => {
+    if (!o.isMesh || !GRID[m] || m === 'pine_sapling_small') return;
+    trisBefore += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
+    o.geometry = simplify(o.geometry, GRID[m]);
+    trisAfter += o.geometry.index.count / 3;
+  });
+  window.__envTris = [trisBefore, trisAfter];
+  const SIZE = { boulder_01: 3.0, rock_moss_set_01: 2.4, dead_tree_trunk_02: 5.0, shrub_01: 1.5, fern_02: 1.1, wooden_barrels_01: 1.7, modular_fort_01: 4.2 };
+  const bboxCache = {};
+  const baseScale = (model) => {
+    const g = gltfs[model]; if (!g) return 1;
+    if (!bboxCache[model]) { const bb = new THREE.Box3().setFromObject(g.scene); const sz = new THREE.Vector3(); bb.getSize(sz); bboxCache[model] = Math.max(sz.x, sz.y, sz.z) || 1; }
+    return (SIZE[model] || 2) / bboxCache[model];
+  };
+  // static dressing is baked per material into a few big meshes: one draw call each instead of one per mesh
+  const baked = new Map();   // material -> geometries
+  const add = (model, x, z, s, rotY, shadow) => {
+    const g = gltfs[model]; if (!g) return;
+    const k = baseScale(model) * s;
+    const M4 = new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotY), new THREE.Vector3(k, k, k));
+    g.scene.updateMatrixWorld(true);
+    g.scene.traverse(o => {
+      if (!o.isMesh) return;
+      const geo = o.geometry.clone();
+      for (const name of Object.keys(geo.attributes)) if (!['position', 'normal', 'uv'].includes(name)) geo.deleteAttribute(name);
+      if (!geo.attributes.uv) geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(geo.attributes.position.count * 2), 2));
+      if (!geo.attributes.normal) geo.computeVertexNormals();
+      geo.applyMatrix4(new THREE.Matrix4().multiplyMatrices(M4, o.matrixWorld));
+      const ng = geo.index ? geo.toNonIndexed() : geo;
+      if (!baked.has(o.material)) baked.set(o.material, []);
+      baked.get(o.material).push(ng);
+    });
+  };
+  const bakeAll = () => {
+    for (const [mat, list] of baked) {
+      const merged = mergeGeometries(list, false); if (!merged) continue;
+      const m = new THREE.Mesh(merged, mat); m.castShadow = true; m.receiveShadow = true; scene.add(m);
+      m.userData.tri = (merged.index ? merged.index.count : merged.attributes.position.count) / 3;
+      PROPS.push(m);
+    }
+    PROPS.sort((a, b) => b.userData.tri - a.userData.tri);
+    window.__bakedMeshes = baked.size;
+  };
+
+  const place = (model, count, smin, smax, shadow) => {
+    let n = 0, guard = 0;
+    while (n < count && guard++ < count * 40) {
+      const x = rr(-30, 30), z = rr(-(AZ_ARENA - 7), AZ_ARENA - 7);
+      if (!clearOf(x, z)) continue;
+      add(model, x, z, rr(smin, smax), rnd() * Math.PI * 2, shadow); n++;
+    }
+  };
+
+  place('boulder_01', 16, .7, 1.7, true);
+  place('rock_moss_set_01', 12, .8, 1.6, true);
+  place('dead_tree_trunk_02', 8, .8, 1.4, true);
+  place('shrub_01', 18, .8, 1.4, false);
+  place('fern_02', 20, .8, 1.5, false);
+  place('wooden_barrels_01', 6, .9, 1.2, true);
+  place('modular_fort_01', 6, .9, 1.3, true);
+
+  // brush patches: real shrubs and ferns where concealment happens
+  const BRUSH = [[14, -7, 4.2], [-5, 10.5, 3.4], [5, -10.5, 3.4], [-14, 11, 3.0], [14, -11, 3.0]];
+  for (const [bx, bz, br] of BRUSH) {
+    for (let i = 0; i < 9; i++) {
+      const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * br * .92;
+      add(rnd() < .55 ? 'shrub_01' : 'fern_02', bx + Math.cos(a) * r, bz + Math.sin(a) * r, rr(1.05, 1.9), rnd() * 6.283, false);
+    }
+  }
+
+
+  for (const q of propQueue) add(q[0], q[1], q[2], q[3], q[4], q[5]);
+  bakeAll();
+  return PROPS.length;
 }

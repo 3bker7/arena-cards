@@ -50,7 +50,7 @@ export function createFog(scene, W, L) {
       tAtlas: { value: (() => { const at = buildSmokeAtlas(); const tx = new THREE.CanvasTexture(at.canvas);
         tx.minFilter = tx.magFilter = THREE.LinearFilter; tx.generateMipmaps = false;
         tx.wrapS = tx.wrapT = THREE.ClampToEdgeWrapping; tx.needsUpdate = true;
-        console.log('smoke atlas', at.grid + 'x' + at.grid, at.ms.toFixed(0) + 'ms'); return tx; })() } },
+        console.log('smoke atlas', at.grid + 'x' + at.grid, at.ms.toFixed(0) + 'ms'); window.__atlas = at.canvas; return tx; })() } },
     transparent: true, depthWrite: false, depthTest: false,
     vertexShader: `varying vec2 vUv; varying vec3 vW;
       void main(){ vUv = uv; vW = (modelMatrix * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
@@ -61,15 +61,18 @@ export function createFog(scene, W, L) {
         // the mask covers a fixed rect around the arena; outside it the texture clamps to solid
         vec2 muv = (vUv - 0.5) * uMaskScale + 0.5;
         float mask = texture2D(tVeil, muv).a;
-        // pre-baked smoke: one fetch of the atlas, framed by time, drifting across the world
+        // pre-baked smoke: two fetches of the same atlas at different scales and drifts,
+        // so the tiling cannot be found by eye
         float fr = mod(floor(uTime * 10.0), 64.0);
         vec2 cell = vec2(mod(fr, 8.0), floor(fr / 8.0));
-        // slow world-space warp so the atlas never reads as a repeating grid
         vec2 P = vW.xz;
-        vec2 warp = vec2(sin(P.y * 0.045 + uTime * 0.05), cos(P.x * 0.050 - uTime * 0.04)) * 0.115;
-        float sc = 0.062 * (0.92 + 0.16 * sin(P.x * 0.011 + P.y * 0.007));
-        vec2 t = fract(P * sc + warp + vec2(uTime * 0.028, -uTime * 0.018)) * (1.0 - 4.0 / 128.0) + 2.0 / 128.0;
-        float churn = texture2D(tAtlas, (cell + t) / 8.0).r;
+        vec2 warp = vec2(sin(P.y * 0.021 + uTime * 0.03), cos(P.x * 0.024 - uTime * 0.025)) * 0.20;
+        vec2 tA = fract(P * 0.028 + warp + vec2(uTime * 0.016, -uTime * 0.010));
+        mat2 R = mat2(0.87, 0.50, -0.50, 0.87);
+        vec2 tB = fract(R * P * 0.0092 + warp * 0.5 + vec2(-uTime * 0.006, uTime * 0.004));
+        float sA = texture2D(tAtlas, (cell + tA * 0.9922 + 0.0039) / 8.0).r;
+        float sB = texture2D(tAtlas, (cell + tB * 0.9922 + 0.0039) / 8.0).r;
+        float churn = sA * 0.62 + sB * 0.38;
         // body saturates, so ground and anything standing in the fog are swallowed;
         // the rim is frayed by the smoke itself, so no arc survives
         float m = mask + (churn - 0.5) * 0.85;
