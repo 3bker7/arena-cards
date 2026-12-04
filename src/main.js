@@ -29,7 +29,7 @@ const CAM_DIR = new THREE.Vector3(0, +(Q.get('dir') || '40,16').split(',')[0], +
 function fitCamera() {
   if (Q.get('cam')) { const [cy, cz, lz] = Q.get('cam').split(',').map(Number); camera.position.set(0, cy, cz); camera.lookAt(0, 0, lz); return; }
   const zmax = +(Q.get('zmax') || 12.5);
-  const pts = [[-20, -18.5], [20, -18.5], [-20, zmax], [20, zmax], [0, -18.5], [0, zmax]].map(([x, z]) => new THREE.Vector3(x, 0, z));
+  const pts = [[-20, -18.5, 0], [20, -18.5, 0], [-20, zmax, 0], [20, zmax, 0], [0, zmax, 0], [-18, -16, 9], [18, -16, 9], [0, -16, 11]].map(([x, z, y]) => new THREE.Vector3(x, y || 0, z));
   const handEl0 = document.getElementById('hand');
   const handH = (handEl0 && handEl0.getBoundingClientRect().height) || 110;
   const safeBottom = innerHeight - handH - 10, safeTop = 64;

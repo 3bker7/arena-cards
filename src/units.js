@@ -166,8 +166,8 @@ export function buildUnit(type, team) {
 
 export function buildTower(team, king) {
   const g = new THREE.Group(), tc = TEAM[team];
-  const stone = new THREE.MeshStandardMaterial({ color: 0xb9b2a4, map: stoneTex, roughness: .92, metalness: .04 });
-  const stoneDark = new THREE.MeshStandardMaterial({ color: 0x8f887b, map: stoneTex2, roughness: .95, metalness: .04 });
+  const stone = new THREE.MeshStandardMaterial({ color: 0xfffaf0, map: stoneTex, roughness: .9, metalness: .03 });
+  const stoneDark = new THREE.MeshStandardMaterial({ color: 0xd8d0c0, map: stoneTex2, roughness: .95, metalness: .03 });
   const r = king ? 4.2 : 3.0, h = king ? 6.2 : 4.7;
   const base = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.14, h, 20), stone);
   base.userData.stone = true;

@@ -80,7 +80,7 @@ export function createFog(scene, W, L) {
     update(sources) {
       ctx.globalCompositeOperation = 'source-over';
       ctx.clearRect(0, 0, CW, CH);
-      ctx.fillStyle = 'rgba(12,17,26,0.78)';
+      ctx.fillStyle = 'rgba(16,23,33,0.64)';
       ctx.fillRect(0, 0, CW, CH);
       ctx.drawImage(mot, 0, 0);
       // torch-lit and tower-lit ground reads warmer than open ground
