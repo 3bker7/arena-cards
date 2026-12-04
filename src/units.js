@@ -137,22 +137,29 @@ function dressCaster(model, root, type) {
     mesh.castShadow = true; mesh.userData.dress = true; b.add(mesh);
   };
   const hips = wp('Hips'), neck = wp('Neck'), head = wp('Head'), LA = wp('LeftArm'), RA = wp('RightArm'), LH = wp('LeftHand'), RH = wp('RightHand');
-  // long skirt: flares from the waist to the ankles, hides the legs and the armour
-  const prof = []; for (let i = 0; i <= 8; i++) { const t = i / 8; prof.push(new THREE.Vector2(.20 + .30 * t + .03 * Math.sin(t * 6), (1 - t) * (hips.y + .12))); }
+  // mid-calf skirt: flares from the waist but ends above the boots so the walk reads
+  const prof = []; for (let i = 0; i <= 8; i++) { const t = i / 8; prof.push(new THREE.Vector2(.19 + .21 * Math.pow(t, 1.25) + .02 * Math.sin(t * 6), .5 + (1 - t) * (hips.y + .12 - .5))); }
   attach('Hips', new THREE.Mesh(new THREE.LatheGeometry(prof, 18), cloth), new THREE.Vector3(hips.x, .04, hips.z));
-  const hem = new THREE.Mesh(new THREE.TorusGeometry(.5, .03, 6, 20), trim); hem.rotation.x = Math.PI / 2;
-  attach('Hips', hem, new THREE.Vector3(hips.x, .09, hips.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0)));
+  const hem = new THREE.Mesh(new THREE.TorusGeometry(.4, .03, 6, 20), trim);
+  attach('Hips', hem, new THREE.Vector3(hips.x, .54, hips.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0)));
   // torso robe over the armour
   const tl = neck.y - hips.y + .1;
   attach('Spine1', new THREE.Mesh(new THREE.CylinderGeometry(.2, .27, tl, 14, 1, true), cloth), new THREE.Vector3(hips.x, hips.y + tl / 2 - .05, hips.z));
-  const sash = new THREE.Mesh(new THREE.TorusGeometry(.265, .035, 6, 16), trim);
+  // waist belt: pinches the silhouette so the robe is not one cone
+  const sash = new THREE.Mesh(new THREE.TorusGeometry(.27, .045, 6, 16), trim);
   attach('Spine', sash, new THREE.Vector3(hips.x, hips.y + .06, hips.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0)));
   // mantle over the shoulders
   attach('Spine2', new THREE.Mesh(new THREE.ConeGeometry(.42, .3, 14, 1, true), cloth), new THREE.Vector3(neck.x, neck.y - .12, neck.z));
-  // hood: open at the front so the face shows, taller and pointed for the wizard
-  const hoodGeo = new THREE.SphereGeometry(.23, 16, 12, Math.PI / 2 + .55, Math.PI * 2 - 1.1);
+  // face: the soldier's black visor goes, a simple skin-toned face takes its place
+  model.traverse(o => { if (o.name === 'vanguard_visor') o.visible = false; });
+  const skin = new THREE.MeshStandardMaterial({ color: 0xe0aa80, roughness: .7 });
+  attach('Head', new THREE.Mesh(new THREE.SphereGeometry(.155, 16, 12), skin), new THREE.Vector3(head.x, head.y + .13, head.z + .02));
+  const eyeM = new THREE.MeshBasicMaterial({ color: 0x1a1216 });
+  for (const s of [-1, 1]) attach('Head', new THREE.Mesh(new THREE.SphereGeometry(.022, 8, 6), eyeM), new THREE.Vector3(head.x + s * .055, head.y + .16, head.z + .15));
+  // hood: wide open at the front so it frames the face instead of covering it
+  const hoodGeo = new THREE.SphereGeometry(.24, 16, 12, Math.PI / 2 + 1.05, Math.PI * 2 - 2.1);
   const hood = new THREE.Mesh(hoodGeo, cloth); hood.scale.set(1, D.hood === 'cowl' ? 1.05 : 1.1, 1.05);
-  attach('Head', hood, new THREE.Vector3(head.x, head.y + .1, head.z - .02));
+  attach('Head', hood, new THREE.Vector3(head.x, head.y + .11, head.z - .07));
   if (D.hood === 'tall') {
     const tip = new THREE.Mesh(new THREE.ConeGeometry(.2, .6, 12, 1, true), cloth);
     attach('Head', tip, new THREE.Vector3(head.x, head.y + .52, head.z - .09), new THREE.Quaternion().setFromEuler(new THREE.Euler(-.35, 0, 0)));
