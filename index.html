@@ -39,6 +39,30 @@
   #deck .g .nm{font-size:10px;font-weight:700}
   #levels{display:flex;gap:8px;margin:2px 0 6px}#levels button{font:inherit;font-weight:700;padding:8px 16px;border-radius:12px;border:2px solid #3a4a72;background:#18203a;color:#cfe0ff;cursor:pointer}#levels button.sel{border-color:#ffd34d;background:#2a2a14;color:#ffe48a}
   #startBtn{font:inherit;font-size:17px;font-weight:800;padding:12px 26px;border-radius:14px;border:0;background:linear-gradient(#ffd34d,#e0a21a);color:#2a1c00;cursor:pointer}
+  #deck .logo{margin:0;font-size:46px;letter-spacing:6px;font-weight:900;color:#ffd34d;text-shadow:0 4px 18px #000,0 0 24px #ffb30055}
+  #deck .tag{max-width:340px;text-align:center;font-size:14px;line-height:1.6;color:#cfd8e6}
+  #deck .how{display:flex;gap:8px;max-width:360px}
+  #deck .how div{flex:1;background:#111a2b;border:1px solid #2b3648;border-radius:10px;padding:6px 4px;font-size:11px;line-height:1.4;text-align:center;color:#cfd8e6}
+  #deck .how b{display:block;font-size:15px;color:#c07bff}
+  #deck .lab.big{font-size:14px;color:#ffd34d;font-weight:800}
+  #manalab{position:absolute;right:calc(50% - min(260px,43vw) + 4px);top:-1px;font-size:10px;font-weight:800;color:#fff;text-shadow:0 1px 3px #000;line-height:14px;pointer-events:none}
+  #manawrap{position:relative}
+  #coach{position:fixed;left:0;right:0;bottom:150px;display:none;justify-content:center;z-index:12;pointer-events:none}
+  #coach.on{display:flex}
+  #coach div{background:#2a1a4ae6;border:2px solid #c07bff;border-radius:14px;padding:9px 14px;font-size:14px;font-weight:700;max-width:320px;text-align:center;line-height:1.5;box-shadow:0 8px 24px #000a;animation:cz 1.2s ease-in-out infinite alternate}
+  @keyframes cz{to{transform:translateY(-4px)}}
+  #manawrap.pulse{box-shadow:0 0 0 2px #c07bff,0 0 14px #c07bff;animation:cz 1.2s ease-in-out infinite alternate}
+  .card.hl{border-color:#c07bff;box-shadow:0 0 0 2px #c07bff,0 0 14px #c07bffaa}
+  #deck{overflow-y:auto;justify-content:flex-start;gap:9px;padding:calc(env(safe-area-inset-top) + 14px) 12px 18px}
+  #deck>*{flex:0 0 auto}
+  #deck .logo{font-size:36px;margin-top:4px}
+  #deck .tag{font-size:12.5px;line-height:1.5}
+  #deck .g{width:54px;height:68px;padding-top:6px;gap:3px}
+  #deck .g .ic img{width:34px;height:34px}#deck .g .ic{font-size:20px}
+  #deck .g .nm{font-size:9px}
+  #deck .slotrow{gap:5px;flex-wrap:nowrap}
+  #deck h2{font-size:15px}
+  #levels{margin:0}
   #choice{position:fixed;left:0;right:0;bottom:150px;display:none;justify-content:center;z-index:15}
   #choice.on{display:flex}
   #choice .box{background:#0e1420f2;border:1px solid #3a4a63;border-radius:16px;padding:12px 14px;display:flex;flex-direction:column;gap:10px;align-items:center;box-shadow:0 12px 30px #000a}
@@ -61,9 +85,10 @@
   <div class="pill" id="score"><span class="me">0</span><span style="opacity:.5">-</span><span class="foe">0</span></div>
 </div>
 <div id="hint">اسحب البطاقة أو اضغط الكارت ثم مكان في ساحة</div>
-<div id="manabar"><div id="manawrap"><div id="mana"></div></div></div>
+<div id="manabar"><div id="manawrap"><div id="mana"></div><span id="manalab">المانا 5</span></div></div>
+<div id="coach"><div></div></div>
 <div id="hand"></div>
-<div id="deck"><h2>جهّز حراس الأبراج</h2><div class="lab">البرج الشمال (يسار)</div><div class="slotrow" data-side="-1"></div><div class="lab">البرج اليمين</div><div class="slotrow" data-side="1"></div><div class="lab">الصعوبة</div><div id="levels"><button data-lv="1">سهل</button><button data-lv="2">متوسط</button><button data-lv="3">صعب</button></div><button id="startBtn">ابدأ المعركة</button></div>
+<div id="deck"><h1 class="logo">ARENA</h1><div class="tag">معركة أبراج في الوقت الحقيقي ضد الكمبيوتر. المانا بتتشحن مع الوقت، انزل قواتك بذكاء وهدّ أبراج الخصم قبل ما ينتهي الوقت.</div><div class="how"><div><b>1</b>المانا بتتشحن لوحدها</div><div><b>2</b>اضغط كارت</div><div><b>3</b>اضغط مكان في ساحتك</div></div><div class="lab big">اختر الصعوبة</div><div id="levels"><button data-lv="1">سهل</button><button data-lv="2">متوسط</button><button data-lv="3">صعب</button></div><h2>جهّز حراس الأبراج</h2><div class="lab">البرج الشمال (يسار)</div><div class="slotrow" data-side="-1"></div><div class="lab">البرج اليمين</div><div class="slotrow" data-side="1"></div><button id="startBtn">ابدأ المعركة</button></div>
 <div id="choice"><div class="box"><h2>اختر مصير البرج</h2><div class="row"><button id="chRaze">تهديم وشعلة</button><button id="chOcc">احتلال بـ 3 قوات</button></div></div></div>
 <div id="msg"><h1></h1><button id="again">العب تاني</button></div>
 <div id="load">جاري التحميل...</div>

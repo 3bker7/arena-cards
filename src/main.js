@@ -589,6 +589,21 @@ function end(w) {
   el.querySelector('h1').textContent = w === 0 ? '🏆 كسبت!' : w === 1 ? '💀 خسرت' : 'تعادل';
 }
 
+// ---------- first-match coach: what mana is, what tapping a card does
+let coachStep = Q.has('nocoach') ? 9 : 0;
+function coach(step) {
+  if (step <= coachStep && step !== 0) return;
+  coachStep = step;
+  const c = document.getElementById('coach'), w = document.getElementById('manawrap');
+  const T = ['المانا بتتشحن لوحدها. كل كارت ليه تكلفة، والكارت بيشتغل لما المانا تكفيه', 'اضغط على مكان في ساحتك (النصف القريب) عشان تنزل القوة', 'برافو! كمل، المانا بترجع تتشحن'];
+  if (!c) return;
+  const hn = document.getElementById('hint'); if (hn) hn.style.display = step < 3 ? 'none' : '';
+  if (step >= 3) { c.classList.remove('on'); w && w.classList.remove('pulse'); document.querySelectorAll('.card.hl').forEach(e => e.classList.remove('hl')); return; }
+  c.firstElementChild.textContent = T[step]; c.classList.add('on');
+  if (w) w.classList.toggle('pulse', step === 0);
+  if (step === 2) setTimeout(() => coach(3), 2600);
+}
+window.__coach = coach;
 // ---------- HUD
 let deck = DECK.slice().sort(() => Math.random() - .5);
 let hand = deck.splice(0, 4);
@@ -604,7 +619,7 @@ function renderHand() {
     d.style.setProperty('--c', '#' + C.color.toString(16).padStart(6, '0'));
     d.dataset.i = i;
     d.innerHTML = `<div class="cost">${C.cost}</div><div class="ic">${PORTRAITS[k] ? `<img class="pt" src="${PORTRAITS[k]}" alt="">` : C.ic}</div><div class="nm">${C.name}</div>`;
-    d.addEventListener('pointerdown', ev => { ev.preventDefault(); selected = selected === i ? -1 : i; flameArmed = false; renderHand(); });
+    d.addEventListener('pointerdown', ev => { ev.preventDefault(); selected = selected === i ? -1 : i; flameArmed = false; if (selected >= 0 && coachStep < 1) coach(1); renderHand(); });
     handEl.appendChild(d);
   });
   const fc = document.createElement('div');
@@ -618,6 +633,7 @@ function updHUD() {
   document.getElementById('timer').textContent = `${Math.floor(Math.max(0, DUR - time) / 60)}:${String(Math.max(0, Math.floor(DUR - time) % 60)).padStart(2, '0')}`;
   document.getElementById('score').innerHTML = `<span class="me">${crowns[0]}</span><span style="opacity:.5">-</span><span class="foe">${crowns[1]}</span>`;
   document.getElementById('mana').style.width = (mana[0] / 10 * 100) + '%';
+  const ml = document.getElementById('manalab'); if (ml) ml.textContent = 'المانا ' + Math.floor(mana[0]);
   [...handEl.children].forEach((el, i) => { const C = CARDS[hand[i]]; if (C) el.classList.toggle('off', mana[0] < C.cost); });
   const fcEl = handEl.querySelector('.fc');
   if (fcEl) {
@@ -654,7 +670,7 @@ renderer.domElement.addEventListener('pointerdown', ev => {
     }
   }
   if (play(k, 0, hit.x, hit.z)) {
-    deck.push(k); hand[selected] = deck.shift(); selected = -1; renderHand();
+    deck.push(k); hand[selected] = deck.shift(); selected = -1; if (coachStep < 2) coach(2); renderHand();
   }
 });
 
@@ -700,6 +716,7 @@ function startMatch() {
   if (d) d.classList.remove('on');
   applyGuards();
   renderHand();
+  if (coachStep < 9) { coachStep = -1; coach(0); }
 }
 
 // ---------- loop
