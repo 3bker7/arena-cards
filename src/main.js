@@ -15,6 +15,18 @@ const NOAI = Q.has('noai');
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: new URLSearchParams(location.search).has('shot') });
 renderer.setPixelRatio(Math.min(devicePixelRatio || 1, new URLSearchParams(location.search).has('hipx') ? 2 : 1.5));
 renderer.setSize(innerWidth, innerHeight);
+// a lost WebGL context on a phone used to leave a frozen dark canvas with nothing in the log
+renderer.domElement.addEventListener('webglcontextlost', ev => {
+  ev.preventDefault();
+  window.__glLost = (window.__glLost || 0) + 1;
+  console.error('webgl context lost, draw buffers are gone; waiting for restore');
+}, false);
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  window.__glRestored = (window.__glRestored || 0) + 1;
+  console.error('webgl context restored');
+  renderer.shadowMap.needsUpdate = true;
+  scene.traverse(o => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { m.needsUpdate = true; }); });
+}, false);
 renderer.shadowMap.enabled = !Q.has('noshadow');
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -736,22 +748,75 @@ function renderHand() {
     d.style.setProperty('--c', '#' + C.color.toString(16).padStart(6, '0'));
     d.dataset.i = i;
     d.innerHTML = `<div class="cost">${C.cost}</div><div class="ic">${PORTRAITS[k] ? `<img class="pt" src="${PORTRAITS[k]}" alt="">` : C.ic}</div><div class="nm">${C.name}</div>`;
-    d.addEventListener('pointerdown', ev => { ev.preventDefault(); selected = selected === i ? -1 : i; flameArmed = false; if (selected >= 0 && coachStep < 1) coach(1); renderHand(); });
     handEl.appendChild(d);
   });
   const fc = document.createElement('div');
   fc.className = 'card fc' + (flameArmed ? ' sel' : '') + (flameReady < 1 ? ' off' : '');
   fc.style.setProperty('--c', '#ff7a1f');
   fc.innerHTML = `<div class="cost">${flameReady >= 1 ? 0 : Math.ceil(flameT)}</div><div class="ic"><span class="flm"></span></div><div class="nm">شعلة</div>`;
-  fc.addEventListener('pointerdown', ev => { ev.preventDefault(); if (flameReady < 1) return; flameArmed = !flameArmed; selected = -1; renderHand(); });
+
   handEl.appendChild(fc);
   const sc = document.createElement('div');
   sc.className = 'card fc' + (scoutArmed ? ' sel' : '') + (scoutReady < 1 || mana[0] < SCOUT_COST ? ' off' : '');
   sc.style.setProperty('--c', '#7fd8ff');
   sc.innerHTML = `<div class="cost">${scoutReady >= 1 ? SCOUT_COST : Math.ceil(scoutT)}</div><div class="ic">🔭</div><div class="nm">كشاف</div>`;
-  sc.addEventListener('pointerdown', ev => { ev.preventDefault(); if (scoutReady < 1 || mana[0] < SCOUT_COST) return; scoutArmed = !scoutArmed; selected = -1; flameArmed = false; renderHand(); });
+
   handEl.appendChild(sc);
 }
+// one pointer handler for the whole deck row: a tap selects a card, a drag across the row
+// cycles the selection. the old code only listened for pointerdown on each card, so a swipe
+// on a real phone did nothing at all.
+let hd = null;
+const CARD_STEP = 62;   // px of horizontal travel per card
+function handIndexAt(x) {
+  const els = [...handEl.children];
+  for (let i = 0; i < els.length; i++) {
+    const r = els[i].getBoundingClientRect();
+    if (x >= r.left && x <= r.right) return i;
+  }
+  return -1;
+}
+handEl.addEventListener('pointerdown', ev => {
+  if (ev.target.closest && ev.target.closest('.card') === null) return;
+  ev.preventDefault();
+  hd = { x0: ev.clientX, y0: ev.clientY, i0: handIndexAt(ev.clientX), moved: 0, steps: 0, id: ev.pointerId };
+  try { handEl.setPointerCapture(ev.pointerId); } catch (e) {}
+}, { passive: false });
+handEl.addEventListener('pointermove', ev => {
+  if (!hd || ev.pointerId !== hd.id) return;
+  const dx = ev.clientX - hd.x0, dy = ev.clientY - hd.y0;
+  hd.moved = Math.max(hd.moved, Math.hypot(dx, dy));
+  const steps = Math.round(dx / CARD_STEP);
+  if (steps !== hd.steps) {
+    hd.steps = steps;
+    const n = handEl.children.length;
+    if (n) {
+      const base = hd.i0 < 0 ? 0 : hd.i0;
+      const next = Math.max(0, Math.min(n - 1, base + steps));
+      if (next !== selected) {
+        selected = next; flameArmed = false;
+        if (selected >= 0 && coachStep < 1) coach(1);
+        renderHand();
+      }
+    }
+  }
+  if (hd.moved > 10) ev.preventDefault();
+}, { passive: false });
+const handUp = (ev) => {
+  if (!hd || ev.pointerId !== hd.id) return;
+  const tap = hd.moved < 12;
+  const i = hd.i0;
+  hd = null;
+  if (!tap || i < 0) return;                 // a real drag already chose the card
+  const n = hand.length;
+  if (i < n) { selected = selected === i ? -1 : i; flameArmed = false; if (selected >= 0 && coachStep < 1) coach(1); }
+  else if (i === n) { if (flameReady >= 1) { flameArmed = !flameArmed; selected = -1; } }
+  else if (i === n + 1) { if (scoutReady >= 1 && mana[0] >= SCOUT_COST) { scoutArmed = !scoutArmed; selected = -1; flameArmed = false; } }
+  renderHand();
+};
+handEl.addEventListener('pointerup', handUp);
+handEl.addEventListener('pointercancel', ev => { if (hd && ev.pointerId === hd.id) hd = null; });
+
 function updHUD() {
   document.getElementById('timer').textContent = `${Math.floor(Math.max(0, DUR - time) / 60)}:${String(Math.max(0, Math.floor(DUR - time) % 60)).padStart(2, '0')}`;
   document.getElementById('score').innerHTML = `<span class="me">${crowns[0]}</span><span style="opacity:.5">-</span><span class="foe">${crowns[1]}</span>`;
@@ -1011,6 +1076,10 @@ function applyQuality(i) {
   return changed;
 }
 function qualityJudge(fps) {
+  if (!qualityJudge.last || performance.now() - qualityJudge.last > 3000) {
+    qualityJudge.last = performance.now();
+    console.log('fps', fps.toFixed(1), 'quality', QL[qLevel].label, 'dpr', QL[qLevel].dpr);
+  }
   lastFps = fps;
   if (fps < 42 && qLevel < QL.length - 1) {
     if (qUpTo === qLevel && performance.now() / 1000 - qUpAt < 12) qBad.add(qLevel);   // that step up did not hold
