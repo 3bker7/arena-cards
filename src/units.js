@@ -201,15 +201,21 @@ const KIT = {
   reaper:  { helm: 'hood2', shield: 'none', weapon: 'scythe' },
   shadow:  { helm: 'hood2', shield: 'none', weapon: 'none', cape: true },
   bomber:  { helm: 'cap', shield: 'none', weapon: 'bomb', satchel: true },
-  goblins: { helm: 'point', shield: 'none', weapon: 'dagger' }
+  goblins: { helm: 'point', shield: 'none', weapon: 'dagger' },
+  frost:   { helm: 'none', shield: 'none', weapon: 'none' }   // authored in dressFrost; entry only lets dressUnit reach the route
 };
 
-// ---- authored knight: layered plate, mail, cloth and a modelled face, on the shared rig.
-// built as real geometry per bone, then merged per (bone, material) so a fully dressed knight
-// costs a handful of draw calls instead of forty.
+// ---- authored knight, CHAR BATCH 1 rework (design bible card #1): a flat-topped
+// great helm, ONE big pointed kite shield, and a clean 3-value structure — light
+// polished plate on top (helm + pauldrons, #B9C2CC), identity steel-blue mid
+// (#4A7BD8) on the big masses, dark mail/steel below. No modelled face and no
+// face texture: the face is a dark cross slit in the helm, identity is silhouette.
+// Team colour appears ONLY as the neck scarf and the shield's top band (TEAM[team]).
+// built as real geometry per bone, then merged per (bone, material) so a fully
+// dressed knight costs a handful of draw calls instead of forty.
 const RIM_MAT = new THREE.MeshBasicMaterial({ color: 0x0a0e16, side: THREE.BackSide });
 SHARED_MATS.add(RIM_MAT);
-function dressKnight(model) {
+function dressKnight(model, team) {
   model.updateMatrixWorld(true);
   const bones = {};
   model.traverse(o => { if (o.isBone) bones[o.name.replace(/^mixamorig:?/, '')] = o; });
@@ -218,13 +224,140 @@ function dressKnight(model) {
   const W = n => bones[n] ? bones[n].getWorldPosition(new THREE.Vector3()) : null;
   const head = W('Head'), S2 = W('Spine2'), spine = W('Spine'), hips = W('Hips');
   const RH = W('RightHand'), LH = W('LeftHand');
-  const steel = new THREE.MeshStandardMaterial({ color: 0xe6edf8, metalness: .55, roughness: .28, map: DET.plate });
-  const steelDark = new THREE.MeshStandardMaterial({ color: 0x5b6478, metalness: .62, roughness: .5, map: DET.plate });
-  const mail = new THREE.MeshStandardMaterial({ color: 0x3d434f, metalness: .55, roughness: .7, map: DET.scale });
-  const cloth = new THREE.MeshStandardMaterial({ color: 0xb2353c, roughness: .9, map: DET.cloth, side: THREE.DoubleSide });
-  const leather = new THREE.MeshStandardMaterial({ color: 0x4a3527, roughness: .88, map: DET.leather });
-  const skin = new THREE.MeshStandardMaterial({ color: 0xc99a74, roughness: .72, map: DET.skin });
-  const faceMat = new THREE.MeshStandardMaterial({ map: FACE_TEX, roughness: .74, metalness: 0 });
+  // the bible palette, verbatim hex: light / identity mid / accent
+  const plateLight = new THREE.MeshStandardMaterial({ color: 0xB9C2CC, metalness: .6, roughness: .3, map: DET.plate });
+  const plateMid = new THREE.MeshStandardMaterial({ color: 0x4A7BD8, metalness: .45, roughness: .42, map: DET.plate });
+  const plateDark = new THREE.MeshStandardMaterial({ color: 0x2C3542, metalness: .5, roughness: .55 });
+  const mailDark = new THREE.MeshStandardMaterial({ color: 0x232830, metalness: .3, roughness: .8, map: DET.scale });
+  const gold = new THREE.MeshStandardMaterial({ color: 0xD8B45A, metalness: .75, roughness: .35 });
+  const leather = new THREE.MeshStandardMaterial({ color: 0x4A3527, roughness: .88, map: DET.leather });
+  const shadowMat = new THREE.MeshStandardMaterial({ color: 0x14161C, roughness: .95, metalness: 0 });
+  const teamMat = new THREE.MeshStandardMaterial({ color: TEAM[team === 1 ? 1 : 0], roughness: .9, metalness: 0, map: DET.cloth, side: THREE.DoubleSide });
+  const buckets = new Map();
+  const add = (boneName, geo, mat, pos, quat) => {
+    const b = bones[boneName]; if (!b || !pos) return;
+    b.updateMatrixWorld(true);
+    const bw = b.getWorldPosition(new THREE.Vector3());
+    const p2 = bw.clone().addScaledVector(pos.clone().sub(bw), KS);
+    const q = quat ? quat.clone() : new THREE.Quaternion();
+    const wm = new THREE.Matrix4().compose(p2, q, new THREE.Vector3(KS, KS, KS));
+    const lm = new THREE.Matrix4().copy(b.matrixWorld).invert().multiply(wm);
+    const g = geo.clone().applyMatrix4(lm);
+    const key = boneName + '|' + mat.uuid;
+    if (!buckets.has(key)) buckets.set(key, { bone: boneName, mat, geos: [] });
+    buckets.get(key).geos.push(g);
+  };
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const seg = (b1, b2, r1, r2, mat, inset1, inset2) => {
+    const p1 = W(b1), p2 = W(b2); if (!p1 || !p2) return;
+    const a = p1.clone().lerp(p2, inset1 || 0), b = p2.clone().lerp(p1, inset2 || 0);
+    const dir = b.clone().sub(a), len = dir.length() * KS;
+    const q = new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), dir.clone().normalize());
+    add(b1, new THREE.CylinderGeometry(r1, r2, len, 12), mat, a.clone().lerp(b, .5), q);
+  };
+  const at = (bone, geo, mat, p, eul) => add(bone, geo, mat, p, eul ? new THREE.Quaternion().setFromEuler(eul) : null);
+
+  if (head) {
+    const H = (dx, dy, dz) => V(head.x + dx, head.y + dy, head.z + dz);
+    // flat-topped great helm: one clean cylinder that swallows the whole head —
+    // the flat top IS the head-shape identifier, and the base model's face never
+    // shows. identity comes from the dark cross slit, not a painted face.
+    at('Head', new THREE.CylinderGeometry(.150, .158, .30, 16), plateLight, H(0, .10, 0));
+    at('Head', new THREE.BoxGeometry(.17, .028, .03), shadowMat, H(0, .135, .142));
+    at('Head', new THREE.BoxGeometry(.026, .13, .03), shadowMat, H(0, .045, .148));
+    at('Head', new THREE.CylinderGeometry(.163, .163, .022, 16), gold, H(0, -.048, 0));
+    // dark mail coif below the helm (dark value, neck)
+    at('Head', new THREE.CylinderGeometry(.118, .135, .09, 12), mailDark, H(0, -.115, 0));
+  }
+  if (S2) {
+    const T = (dx, dy, dz) => V(S2.x + dx, S2.y + dy, S2.z + dz);
+    // identity mid: one big cuirass, no layered clutter
+    at('Spine2', new THREE.CylinderGeometry(.215, .192, .28, 16), plateMid, T(0, -.02, 0));
+    at('Spine2', new THREE.CylinderGeometry(.218, .218, .024, 16), gold, T(0, .125, 0));
+    // light on top: ONE large pauldron dome per shoulder, +10% placement per the card
+    for (const s2 of [-1, 1]) at('Spine2', new THREE.SphereGeometry(.128, 14, 10, 0, Math.PI * 2, 0, Math.PI * .62), plateLight, T(s2 * .215, .07, 0));
+    // team signal #1: the neck scarf, a cloth torus at the collar
+    at('Spine2', new THREE.TorusGeometry(.118, .030, 8, 16), teamMat, T(0, .145, 0), new THREE.Euler(Math.PI / 2 - .15, 0, 0));
+  }
+  if (spine) {
+    const S = (dx, dy, dz) => V(spine.x + dx, spine.y + dy, spine.z + dz);
+    // dark value: one mail fauld skirt instead of stacked rings
+    at('Spine', new THREE.CylinderGeometry(.198, .228, .20, 14), mailDark, S(0, -.08, 0));
+  }
+  if (hips) at('Hips', new THREE.TorusGeometry(.178, .028, 6, 16), leather, V(hips.x, hips.y + .03, hips.z), new THREE.Euler(Math.PI / 2, 0, 0));
+  for (const s2 of ['Left', 'Right']) {
+    seg(s2 + 'Arm', s2 + 'ForeArm', .075, .065, plateMid, .12, .10);
+    seg(s2 + 'ForeArm', s2 + 'Hand', .068, .057, plateLight, .10, .06);
+    const hd = W(s2 + 'Hand'); if (hd) at(s2 + 'Hand', new THREE.BoxGeometry(.095, .10, .115), leather, V(hd.x, hd.y + .01, hd.z + .02));
+    seg(s2 + 'UpLeg', s2 + 'Leg', .100, .088, plateMid, .10, .12);
+    seg(s2 + 'Leg', s2 + 'Foot', .085, .074, plateDark, .10, .10);
+    const ft = W(s2 + 'Foot'); if (ft) at(s2 + 'Foot', new THREE.BoxGeometry(.115, .085, .21), plateDark, V(ft.x, ft.y + .015, ft.z + .045));
+  }
+  if (LH) {
+    const L = (dx, dy, dz) => V(LH.x + dx, LH.y + dy, LH.z + dz);
+    // THE silhouette piece: the long kite shield — widest shield in the game,
+    // pointed bottom, hanging toward the knee. one flattened 4-sided cone.
+    const kg = new THREE.CylinderGeometry(.30, .03, .80, 4); kg.scale(1, 1, .22); kg.rotateY(Math.PI / 4);
+    at('LeftHand', kg, plateMid, L(-.06, .0, .12));
+    // team signal #2: the shield's top band — same kite profile, top segment only,
+    // so it sits flush on the face
+    const band = new THREE.CylinderGeometry(.298, .245, .13, 4); band.scale(1, 1, .22); band.rotateY(Math.PI / 4);
+    at('LeftHand', band, teamMat, L(-.06, .265, .12));
+    at('LeftHand', new THREE.SphereGeometry(.048, 10, 8), gold, L(-.06, .10, .155));
+  }
+  if (RH) {
+    const R = (dx, dy, dz) => V(RH.x + dx, RH.y + dy, RH.z + dz);
+    // straight broad sword, plain cross guard in accent gold, blade to the knee
+    at('RightHand', new THREE.BoxGeometry(.046, .78, .016), plateLight, R(0, .40, .02));
+    at('RightHand', new THREE.BoxGeometry(.22, .030, .035), gold, R(0, .03, .02));
+    at('RightHand', new THREE.CylinderGeometry(.019, .019, .11, 8), leather, R(0, -.04, .02));
+    at('RightHand', new THREE.SphereGeometry(.034, 8, 6), gold, R(0, -.105, .02));
+  }
+  for (const { bone, mat, geos } of buckets.values()) {
+    const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
+    if (!merged) continue;
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.castShadow = true; mesh.userData.dress = true;
+    const rim = new THREE.Mesh(merged, RIM_MAT);
+    rim.scale.multiplyScalar(1.035); rim.userData.dress = true;
+    mesh.add(rim);
+    bones[bone].add(mesh);
+  }
+}
+
+// ── CHAR BATCH 2: the GIANT (design bible §3 — «جبل بقبضة», a mountain with a fist) ──
+// Silhouette: wide low mass — extremely wide shoulders as ONE mass, a small head
+// sunk between them, one huge fist hanging toward the knee. NO weapon: the fists
+// are the weapon, knuckles wrapped in leather straps. Palette verbatim from the
+// card: skin #B9854F (sun-tanned), accent leather #5A4632, rough cloth #7A6A52.
+// 3-value structure: sun-caught light skin on the top masses, card skin mid,
+// dark leather + torn cloth below. Team colour in ONE place only — the wide
+// diagonal chest strap, the largest team-colour placement in the game.
+// THE PLANK (HANDOFF): the shared vanguard mesh carries a back-armour panel
+// that in game space stands beside the head, in front of the shoulder line
+// (measured in the idle pose: x −0.147..0.101, y 1.554..1.728, z −0.045..+0.136).
+// A previous mesh-surgery attempt broke skinning and was reverted, so the mesh
+// is NOT touched — option (a): the trapezius mountain below is the bible's own
+// silhouette piece (the wide shoulders as one mass), sized so the whole panel
+// box sits inside it; the plank is swallowed by the silhouette, zero skinning
+// risk. The head is never scaled (every clip carries a Head scale track the
+// mixer would override) — it READS small because the mass rises around it, and
+// its face is a brow ledge + shadow slit, never a painted face (bible ban).
+function dressGiant(model, team) {
+  model.updateMatrixWorld(true);
+  const bones = {};
+  model.traverse(o => { if (o.isBone) bones[o.name.replace(/^mixamorig:?/, '')] = o; });
+  model.traverse(o => { if (o.name && /visor/i.test(o.name)) o.visible = false; });
+  const KS = 0.60;
+  const W = n => bones[n] ? bones[n].getWorldPosition(new THREE.Vector3()) : null;
+  const head = W('Head'), S2 = W('Spine2'), hips = W('Hips');
+  const skinL = new THREE.MeshStandardMaterial({ color: 0xDCAE77, roughness: .58, metalness: 0, map: DET.skin });
+  const skinM = new THREE.MeshStandardMaterial({ color: 0xB9854F, roughness: .66, metalness: 0, map: DET.skin });
+  const skinD = new THREE.MeshStandardMaterial({ color: 0x8A5A33, roughness: .74, metalness: 0, map: DET.skin });
+  const leather = new THREE.MeshStandardMaterial({ color: 0x5A4632, roughness: .85, metalness: 0, map: DET.leather });
+  const clothM = new THREE.MeshStandardMaterial({ color: 0x7A6A52, roughness: .95, metalness: 0, map: DET.cloth, side: THREE.DoubleSide });
+  const shadowMat = new THREE.MeshStandardMaterial({ color: 0x14161C, roughness: .95, metalness: 0 });
+  const teamMat = new THREE.MeshStandardMaterial({ color: TEAM[team === 1 ? 1 : 0], roughness: .88, metalness: 0, map: DET.cloth });
   const buckets = new Map();
   const add = (boneName, geo, mat, pos, quat) => {
     const b = bones[boneName]; if (!b || !pos) return;
@@ -248,70 +381,79 @@ function dressKnight(model) {
     add(b1, new THREE.CylinderGeometry(r1, r2, len, 10), mat, a.clone().lerp(b, .5), q);
   };
   const at = (bone, geo, mat, p, eul) => add(bone, geo, mat, p, eul ? new THREE.Quaternion().setFromEuler(eul) : null);
+  const E = (x, y, z) => new THREE.Euler(x, y, z);
 
-  if (head) {
-    const H = (dx, dy, dz) => V(head.x + dx, head.y + dy, head.z + dz);
-    // skull and a modelled face: brow ridge, nose, cheekbones, jaw. the generated face map
-    // sits on a curved patch across the front so eyes and mouth land on the geometry.
-    at('Head', new THREE.SphereGeometry(.132, 18, 14), skin, H(0, .12, .01));
-    at('Head', new THREE.BoxGeometry(.19, .034, .055), skin, H(0, .178, .098), new THREE.Euler(-.18, 0, 0));
-    at('Head', new THREE.BoxGeometry(.05, .075, .06), skin, H(0, .125, .128), new THREE.Euler(.16, 0, 0));
-    for (const s2 of [-1, 1]) at('Head', new THREE.SphereGeometry(.042, 10, 8), skin, H(s2 * .072, .132, .092));
-    at('Head', new THREE.BoxGeometry(.15, .075, .10), skin, H(0, .058, .072), new THREE.Euler(.12, 0, 0));
-    at('Head', new THREE.SphereGeometry(.136, 20, 18, Math.PI / 2 - .60, 1.20, .95, 1.24), faceMat, H(0, .12, .01));
-    // open-faced sallet: dome, brim, cheek plates, nose guard, crest and a cloth plume
-    at('Head', new THREE.SphereGeometry(.158, 18, 12, 0, Math.PI * 2, 0, Math.PI * .58), steel, H(0, .135, -.005));
-    at('Head', new THREE.CylinderGeometry(.166, .170, .028, 18), steelDark, H(0, .142, -.005));
-    for (const s2 of [-1, 1]) at('Head', new THREE.BoxGeometry(.05, .13, .13), steel, H(s2 * .118, .105, .012));
-    at('Head', new THREE.BoxGeometry(.036, .12, .032), steel, H(0, .118, .138), new THREE.Euler(.12, 0, 0));
-    at('Head', new THREE.BoxGeometry(.028, .13, .10), steelDark, H(0, .215, -.02));
-    at('Head', new THREE.ConeGeometry(.055, .20, 8), cloth, H(0, .30, -.06), new THREE.Euler(-.35, 0, 0));
-    at('Head', new THREE.CylinderGeometry(.10, .115, .06, 12), mail, H(0, -.005, 0));
-  }
   if (S2) {
     const T = (dx, dy, dz) => V(S2.x + dx, S2.y + dy, S2.z + dz);
-    at('Spine2', new THREE.CylinderGeometry(.195, .180, .26, 14), steel, T(0, -.02, 0));
-    at('Spine2', new THREE.BoxGeometry(.055, .24, .06), steel, T(0, -.02, .152));
-    at('Spine2', new THREE.BoxGeometry(.30, .26, .05), steelDark, T(0, -.03, -.145));
-    for (const s2 of [-1, 1]) {
-      at('Spine2', new THREE.SphereGeometry(.112, 14, 10, 0, Math.PI * 2, 0, Math.PI * .62), steel, T(s2 * .20, .065, 0));
-      at('Spine2', new THREE.CylinderGeometry(.108, .095, .042, 12), steel, T(s2 * .225, -.025, 0), new THREE.Euler(0, 0, s2 * .22));
-      at('Spine2', new THREE.CylinderGeometry(.098, .085, .038, 12), steelDark, T(s2 * .238, -.075, 0), new THREE.Euler(0, 0, s2 * .3));
-    }
-    at('Spine2', new THREE.PlaneGeometry(.42, .58), cloth, T(0, -.26, -.20), new THREE.Euler(.14, 0, 0));
+    // the trapezius mountain: ONE ellipsoid mass — the wide shoulders as a
+    // single piece (no random protrusions, bible global ban #4). It is also
+    // the plank's coffin: measured to contain the panel box (see header).
+    const trap = new THREE.SphereGeometry(1, 13, 9); trap.scale(.50, .30, .27);
+    at('Spine2', trap, skinL, T(0, .257, .075));
+    // the ONE team-colour piece: a wide strap slung diagonally across the
+    // mass. It is oriented from world-space end points (the seg idiom) so it
+    // hugs the ellipsoid's surface instead of fighting the bone bake with
+    // euler guesses — the ends sit on the surface, the middle bridges it.
+    const sA = T(-.367, .340, .492), sB = T(.400, -.110, .392);
+    const sx = sB.clone().sub(sA).normalize();
+    const sn = V(.10, .42, 1).normalize();
+    const sy = new THREE.Vector3().crossVectors(sn, sx).normalize();
+    const sx2 = new THREE.Vector3().crossVectors(sy, sn).normalize();
+    const sq = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(sx2, sy, sn));
+    add('Spine2', new THREE.BoxGeometry(.735, .15, .06), teamMat, sA.clone().lerp(sB, .5), sq);
   }
-  if (spine) {
-    const S = (dx, dy, dz) => V(spine.x + dx, spine.y + dy, spine.z + dz);
-    at('Spine', new THREE.CylinderGeometry(.180, .168, .22, 14), mail, S(0, -.03, 0));
-    for (let i = 0; i < 3; i++) at('Spine', new THREE.CylinderGeometry(.176 + i * .004, .182 + i * .004, .045, 14), steel, S(0, -.16 - i * .05, 0));
-    at('Spine', new THREE.BoxGeometry(.215, .30, .022), cloth, S(0, -.05, .155));
-    at('Spine', new THREE.BoxGeometry(.215, .26, .022), cloth, S(0, -.05, -.152));
+  // deltoid caps ride the arm bones (knight-pauldron precedent) and continue
+  // the mountain out to the arms — together they set the silhouette width
+  for (const s of [1, -1]) {
+    const side = s > 0 ? 'Right' : 'Left';
+    const A = W(side + 'Arm'); if (!A) continue;
+    const cap = new THREE.SphereGeometry(1, 9, 6); cap.scale(.23, .25, .23);
+    at(side + 'Arm', cap, skinL, V(A.x + s * .135, A.y + .15, A.z - s * .052));
   }
-  if (hips) at('Hips', new THREE.TorusGeometry(.175, .028, 6, 16), leather, V(hips.x, hips.y + .03, hips.z), new THREE.Euler(Math.PI / 2, 0, 0));
-  for (const s2 of ['Left', 'Right']) {
-    const S = s2 === 'Left';
-    seg(s2 + 'Arm', s2 + 'ForeArm', .072, .062, steel, .12, .10);
-    seg(s2 + 'ForeArm', s2 + 'Hand', .064, .054, steelDark, .10, .06);
-    const el = W(s2 + 'ForeArm'); if (el) at(s2 + 'Arm', new THREE.SphereGeometry(.070, 10, 8), steel, V(el.x, el.y, el.z));
-    const hd = W(s2 + 'Hand'); if (hd) at(s2 + 'Hand', new THREE.BoxGeometry(.095, .10, .115), leather, V(hd.x, hd.y + .01, hd.z + .02));
-    seg(s2 + 'UpLeg', s2 + 'Leg', .098, .085, steel, .10, .12);
-    seg(s2 + 'Leg', s2 + 'Foot', .082, .072, steelDark, .10, .10);
-    const kn = W(s2 + 'Leg'); if (kn) at(s2 + 'UpLeg', new THREE.SphereGeometry(.082, 10, 8), steel, V(kn.x, kn.y, kn.z));
-    const ft = W(s2 + 'Foot'); if (ft) at(s2 + 'Foot', new THREE.BoxGeometry(.115, .085, .21), steel, V(ft.x, ft.y + .015, ft.z + .045));
+  if (head) {
+    const H = (dx, dy, dz) => V(head.x + dx, head.y + dy, head.z + dz);
+    // tight skin cap: crown and brow emerge from the mountain, the jaw stays
+    // sunk in it — the head reads small against the mass, never scaled
+    at('Head', new THREE.SphereGeometry(.17, 12, 9), skinL, H(0, .243, .037));
+    at('Head', new THREE.BoxGeometry(.23, .06, .07), skinM, H(0, .375, .19), E(.15, 0, 0));
+    at('Head', new THREE.BoxGeometry(.17, .035, .04), shadowMat, H(0, .33, .215));
+    // worn leather headband above the brow — his only headgear
+    at('Head', new THREE.TorusGeometry(.148, .027, 5, 9), leather, H(0, .36, .01), E(Math.PI / 2 - .10, 0, 0));
   }
-  if (LH) {
-    const L = (dx, dy, dz) => V(LH.x + dx, LH.y + dy, LH.z + dz);
-    const kg = new THREE.CylinderGeometry(.03, .27, .64, 4); kg.scale(1, 1, .24); kg.rotateY(Math.PI / 4);
-    at('LeftHand', kg, steel, L(-.05, .06, .10));
-    at('LeftHand', new THREE.TorusGeometry(.205, .022, 6, 14), steelDark, L(-.05, .18, .11), new THREE.Euler(0, Math.PI / 2, 0));
-    at('LeftHand', new THREE.SphereGeometry(.05, 10, 8), steelDark, L(-.05, .06, .14));
+  for (const s of [1, -1]) {
+    const side = s > 0 ? 'Right' : 'Left';
+    const HN = W(side + 'Hand'); if (!HN) continue;
+    const P = (dx, dy, dz) => V(HN.x + dx, HN.y + dy, HN.z + dz);
+    // bare muscle over the armoured base arm: upper arm + forearm
+    seg(side + 'Arm', side + 'ForeArm', .135, .115, skinM, .06, .05);
+    seg(side + 'ForeArm', side + 'Hand', .115, .095, skinM, .05, .02);
+    // THE fist — the weapon. Right (lead) fist a touch larger; fingers curled
+    // under it so the whole hand hangs long toward the knee
+    const big = s > 0 ? 1.08 : 1.0;
+    const fist = new THREE.SphereGeometry(1, 10, 7); fist.scale(.17 * big, .22 * big, .185 * big);
+    at(side + 'Hand', fist, skinM, P(0, -.10, .05));
+    at(side + 'Hand', new THREE.BoxGeometry(.20 * big, .18, .21 * big), skinM, P(0, -.30, .06));
+    // knuckles reinforced with leather strap wraps (the card's weapon detail)
+    at(side + 'Hand', new THREE.TorusGeometry(.115, .032, 5, 8), leather, P(0, -.03, .045), E(1.35, 0, 0));
   }
-  if (RH) {
-    const R = (dx, dy, dz) => V(RH.x + dx, RH.y + dy, RH.z + dz);
-    at('RightHand', new THREE.BoxGeometry(.036, .60, .014), steel, R(0, .30, .02));
-    at('RightHand', new THREE.BoxGeometry(.20, .028, .03), steelDark, R(0, .03, .02));
-    at('RightHand', new THREE.CylinderGeometry(.019, .019, .11, 8), leather, R(0, -.04, .02));
-    at('RightHand', new THREE.SphereGeometry(.034, 8, 6), steelDark, R(0, -.10, .02));
+  if (hips) {
+    const P = (dx, dy, dz) => V(hips.x + dx, hips.y + dy, hips.z + dz);
+    // wide dark-leather belt with a heavy front buckle (accent, not team)
+    at('Hips', new THREE.TorusGeometry(.31, .06, 6, 12), leather, P(0, .075, 0), E(Math.PI / 2, 0, 0));
+    at('Hips', new THREE.BoxGeometry(.13, .10, .045), leather, P(0, .05, .33));
+    // torn rough-cloth loincloth skirt + front flap
+    at('Hips', new THREE.CylinderGeometry(.34, .42, .38, 11, 1, true), clothM, P(0, -.13, 0));
+    at('Hips', new THREE.PlaneGeometry(.24, .34), clothM, P(0, -.20, .42), E(.08, 0, 0));
+  }
+  for (const s of [1, -1]) {
+    const side = s > 0 ? 'Right' : 'Left';
+    const FT = W(side + 'Foot'); if (!FT) continue;
+    // thick bare thighs, skin shins with a dark leather wrap low on the shin
+    seg(side + 'UpLeg', side + 'Leg', .14, .115, skinM, .05, .08);
+    seg(side + 'Leg', side + 'Foot', .11, .09, skinM, .06, .42);
+    seg(side + 'Leg', side + 'Foot', .115, .095, leather, .55, .04);
+    // bare feet, darker sun-beaten skin
+    at(side + 'Foot', new THREE.BoxGeometry(.17, .11, .31), skinD, V(FT.x, FT.y + .02, FT.z + .075));
   }
   for (const { bone, mat, geos } of buckets.values()) {
     const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
@@ -325,7 +467,165 @@ function dressKnight(model) {
   }
 }
 
-function dressUnit(model, root, type) {
+// ── CHAR BATCH 3: the FROST WITCH (design bible §11 — «تاج من الشظايا», a crown
+// of shards) ──
+// Silhouette: the F4 caster family's visual anchor and its thinnest member —
+// a narrow dark-blue robe column, a jagged triangular hem like broken glass,
+// and ONE unmistakable top piece: a three-pronged ice crystal crown. No other
+// character shares the crown (wizard = bent pointed hat, mender = round hood).
+// Palette verbatim from the card: Main ice #8FD8FF, Accent snow white #FFFFFF
+// (the crown), Cloth #4A7BA6 (the robe), with #3A5F82 as the cloth's dark value
+// step below the waist. NO painted face (bible ban): a dark shadow void sits
+// deep inside the hood and the crown/hood shadow carries the identity.
+// Ice is a MATERIAL language only (the element is a data layer — attacks.js
+// is untouched): real transmission is far too expensive on a phone, so the
+// crystal is faked with a high-gloss pale material plus emissive rim accents
+// in the element colour, bounded to crown / staff shard / chest brooch / hood
+// rim. Team colour appears ONLY in the card's two spots: the thin waist sash
+// and ONE hem shard (the front-centre shard — literally one edge of the robe).
+// The dressCaster path she used before (lathe robe, orbiting shards, ground
+// ring, painted face + eyes) is retired for her: the orbit/ring clutter is
+// gone and the identity lives in the body, per the bible.
+// All sizes below are authored in the dressKnight/dressGiant bake space
+// (KS 0.60: world size = authored × 0.6, world offset = authored × 0.6 from
+// the bone) and were placed from measured rig cross-sections: helmet x ±0.105
+// z −0.254..+0.061 (top 1.84), torso armour half-width ~0.24, head bone y 1.574.
+function dressFrost(model, team) {
+  model.updateMatrixWorld(true);
+  const bones = {};
+  model.traverse(o => { if (o.isBone) bones[o.name.replace(/^mixamorig:?/, '')] = o; });
+  model.traverse(o => { if (o.name && /visor/i.test(o.name)) o.visible = false; });
+  const KS = 0.60;
+  const W = n => bones[n] ? bones[n].getWorldPosition(new THREE.Vector3()) : null;
+  const head = W('Head'), S2 = W('Spine2'), S1 = W('Spine1'), spine = W('Spine'), hips = W('Hips');
+  const RH = W('RightHand');
+  const clothM = new THREE.MeshStandardMaterial({ color: 0x4A7BA6, roughness: .92, metalness: 0, map: DET.cloth, side: THREE.DoubleSide });
+  const clothDark = new THREE.MeshStandardMaterial({ color: 0x3A5F82, roughness: .95, metalness: 0, map: DET.cloth, side: THREE.DoubleSide });
+  const crystalWhite = new THREE.MeshStandardMaterial({ color: 0xFFFFFF, roughness: .12, metalness: .1, emissive: 0x8FD8FF, emissiveIntensity: .35 });
+  const crystalIce = new THREE.MeshStandardMaterial({ color: 0xD8F4FF, roughness: .15, metalness: .15, emissive: 0x8FD8FF, emissiveIntensity: .5 });
+  const shaftMat = new THREE.MeshStandardMaterial({ color: 0x2E3D4D, roughness: .55, metalness: .35 });
+  const shadowMat = new THREE.MeshStandardMaterial({ color: 0x14161C, roughness: .95, metalness: 0 });
+  const teamMat = new THREE.MeshStandardMaterial({ color: TEAM[team === 1 ? 1 : 0], roughness: .9, metalness: 0, map: DET.cloth, side: THREE.DoubleSide });
+  const buckets = new Map();
+  const add = (boneName, geo, mat, pos, quat) => {
+    const b = bones[boneName]; if (!b || !pos) return;
+    b.updateMatrixWorld(true);
+    const bw = b.getWorldPosition(new THREE.Vector3());
+    const p2 = bw.clone().addScaledVector(pos.clone().sub(bw), KS);
+    const q = quat ? quat.clone() : new THREE.Quaternion();
+    const wm = new THREE.Matrix4().compose(p2, q, new THREE.Vector3(KS, KS, KS));
+    const lm = new THREE.Matrix4().copy(b.matrixWorld).invert().multiply(wm);
+    const g0 = geo.clone().applyMatrix4(lm);
+    // OctahedronGeometry (the ice shards) is non-indexed while every other
+    // primitive here is indexed, and mergeGeometries refuses the mix — one
+    // failed bucket would silently drop the whole staff. Normalise every
+    // piece to non-indexed inside this dresser only (tri counts unchanged).
+    const g = g0.index ? g0.toNonIndexed() : g0;
+    const key = boneName + '|' + mat.uuid;
+    if (!buckets.has(key)) buckets.set(key, { bone: boneName, mat, geos: [] });
+    buckets.get(key).geos.push(g);
+  };
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const seg = (b1, b2, r1, r2, mat, inset1, inset2) => {
+    const p1 = W(b1), p2 = W(b2); if (!p1 || !p2) return;
+    const a = p1.clone().lerp(p2, inset1 || 0), b = p2.clone().lerp(p1, inset2 || 0);
+    const dir = b.clone().sub(a), len = dir.length() * KS;
+    const q = new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), dir.clone().normalize());
+    add(b1, new THREE.CylinderGeometry(r1, r2, len, 10), mat, a.clone().lerp(b, .5), q);
+  };
+  const at = (bone, geo, mat, p, eul) => add(bone, geo, mat, p, eul ? new THREE.Quaternion().setFromEuler(eul) : null);
+  const E = (x, y, z) => new THREE.Euler(x, y, z);
+
+  if (head) {
+    const H = (dx, dy, dz) => V(head.x + dx, head.y + dy, head.z + dz);
+    // the hood: one dark cloth sphere segment, open toward the game front
+    // (same phi window dressCaster proved), big enough to swallow the whole
+    // vanguard helmet (measured above) so no armour edge pokes through
+    at('Head', new THREE.SphereGeometry(.392, 14, 10, Math.PI / 2 + 1.05, Math.PI * 2 - 2.1), clothM, H(-.007, .168, .037));
+    // the face is a shadow, not a face: a dark void set deep in the opening,
+    // proud of the helmet's shallow game-front so it is what the eye meets
+    const voidGeo = new THREE.SphereGeometry(.208, 12, 9); voidGeo.scale(1, 1.08, .72);
+    at('Head', voidGeo, shadowMat, H(.002, .152, .162));
+    // emissive ice rim around the hood opening — frames the shadow
+    at('Head', new THREE.TorusGeometry(.333, .023, 5, 14, 4.4), crystalIce, H(.002, .143, .253), E(0, 0, -.55));
+    // THE silhouette piece: the three-pronged crystal crown (accent white).
+    // centre prong tallest, sides shorter and raked outward; small pyramid
+    // collars plant them on the hood so they read as grown ice, not glued on
+    at('Head', new THREE.ConeGeometry(.083, .60, 5), crystalWhite, H(.002, .693, .037), E(-.06, 0, 0));
+    at('Head', new THREE.ConeGeometry(.070, .467, 5), crystalWhite, H(.160, .602, .037), E(-.06, 0, -.32));
+    at('Head', new THREE.ConeGeometry(.070, .467, 5), crystalWhite, H(-.160, .602, .037), E(-.06, 0, .32));
+    at('Head', new THREE.ConeGeometry(.125, .167, 5), crystalWhite, H(0, .427, .037));
+    at('Head', new THREE.ConeGeometry(.125, .167, 5), crystalWhite, H(.142, .420, .037));
+    at('Head', new THREE.ConeGeometry(.125, .167, 5), crystalWhite, H(-.142, .420, .037));
+  }
+  if (S2) {
+    const T = (dx, dy, dz) => V(S2.x + dx, S2.y + dy, S2.z + dz);
+    // cloth mantle over the shoulder line, under the hood
+    at('Spine2', new THREE.CylinderGeometry(.267, .433, .267, 12, 1, true), clothM, T(.017, .132, -.008));
+    // one ice shard brooch on the chest — the element worn on the body
+    const brooch = new THREE.OctahedronGeometry(.085); brooch.scale(.62, 1.7, .62);
+    at('Spine2', brooch, crystalIce, T(.017, .007, .383));
+  }
+  if (S1) {
+    const P = (dx, dy, dz) => V(S1.x + dx, S1.y + dy, S1.z + dz);
+    // the robe column: the family's narrowest torso (world r .235/.255
+    // against the wizard/mender lathe robes that flare past .40)
+    at('Spine1', new THREE.CylinderGeometry(.392, .425, .567, 12), clothM, P(.020, .165, -.020));
+  }
+  if (spine) {
+    const S = (dx, dy, dz) => V(spine.x + dx, spine.y + dy, spine.z + dz);
+    // team signal #1: the thin waist sash
+    at('Spine', new THREE.TorusGeometry(.408, .030, 5, 14), teamMat, S(.010, .038, -.012), E(Math.PI / 2, 0, 0));
+  }
+  if (hips) {
+    const P = (dx, dy, dz) => V(hips.x + dx, hips.y + dy, hips.z + dz);
+    // skirt band the shards hang from
+    at('Hips', new THREE.CylinderGeometry(.417, .450, .167, 12, 1, true), clothM, P(-.007, .178, .008));
+    // the jagged hem: nine flattened crystal-glass shards of alternating
+    // length, raked outward. shard #0 hangs at the front centre and is team
+    // coloured — team signal #2, literally one edge of the robe
+    for (let i = 0; i < 9; i++) {
+      const a = i / 9 * Math.PI * 2, long = i % 2 === 0;
+      const sg = new THREE.ConeGeometry(.142, long ? .60 : .50, 4);
+      sg.rotateY(Math.PI / 4); sg.scale(1, 1, .45);
+      const d = V(Math.sin(a) * .179, -.984, Math.cos(a) * .179).normalize();
+      const q = new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), d);
+      add('Hips', sg, i === 0 ? teamMat : clothM, P(Math.sin(a) * .408, long ? -.147 : -.113, Math.cos(a) * .408), q);
+    }
+  }
+  for (const s of [1, -1]) {
+    const side = s > 0 ? 'Right' : 'Left';
+    // robe sleeves: plain upper, flaring cuff toward the hand
+    seg(side + 'Arm', side + 'ForeArm', .133, .120, clothM, .05, .05);
+    seg(side + 'ForeArm', side + 'Hand', .120, .175, clothM, .05, .02);
+    const hd = W(side + 'Hand'); if (hd) at(side + 'Hand', new THREE.BoxGeometry(.095, .10, .115), clothDark, V(hd.x, hd.y + .01, hd.z + .02));
+    // dark leggings under the shards, plain dark shoes
+    seg(side + 'UpLeg', side + 'Leg', .150, .130, clothDark, .08, .10);
+    seg(side + 'Leg', side + 'Foot', .130, .112, clothDark, .08, .12);
+    const ft = W(side + 'Foot'); if (ft) at(side + 'Foot', new THREE.BoxGeometry(.115, .085, .21), clothDark, V(ft.x, ft.y + .015, ft.z + .045));
+  }
+  if (RH) {
+    const R = (dx, dy, dz) => V(RH.x + dx, RH.y + dy, RH.z + dz);
+    // short dark staff, per the card — the length is in the shard, not the shaft
+    at('RightHand', new THREE.CylinderGeometry(.033, .033, 1.03, 8), shaftMat, R(0, .037, 0));
+    at('RightHand', new THREE.ConeGeometry(.075, .14, 6), crystalIce, R(0, .603, 0), E(Math.PI, 0, 0));
+    // ONE long sharp ice shard on top — a broken piece of ice, not an orb
+    const shard = new THREE.OctahedronGeometry(.105); shard.scale(.62, 2.6, .62);
+    at('RightHand', shard, crystalIce, R(0, .870, 0));
+  }
+  for (const { bone, mat, geos } of buckets.values()) {
+    const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
+    if (!merged) continue;
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.castShadow = true; mesh.userData.dress = true;
+    const rim = new THREE.Mesh(merged, RIM_MAT);
+    rim.scale.multiplyScalar(1.035); rim.userData.dress = true;
+    mesh.add(rim);
+    bones[bone].add(mesh);
+  }
+}
+
+function dressUnit(model, root, type, team) {
   const K = KIT[type]; if (!K) return;
   root.updateMatrixWorld(true);
   const bones = {};
@@ -345,7 +645,9 @@ function dressUnit(model, root, type) {
     mesh.scale.multiplyScalar(KS);
     mesh.castShadow = true; mesh.userData.dress = true; b.add(mesh); return mesh;
   };
-  if (type === 'knight') { dressKnight(model); return; }
+  if (type === 'knight') { dressKnight(model, team); return; }
+  if (type === 'giant') { dressGiant(model, team); return; }
+  if (type === 'frost') { dressFrost(model, team); return; }
   const V = (x, y, z) => new THREE.Vector3(x, y, z);
   const head = wp('Head'), RH = wp('RightHand'), LH = wp('LeftHand'), S2 = wp('Spine2'), hips = wp('Hips');
   model.traverse(o => { if (o.name && /visor/i.test(o.name)) o.visible = false; });
@@ -582,7 +884,7 @@ export function buildUnit(type, team) {
   const casterSrc = CASTERS_ON && CASTER[type] && MODELS[CASTER[type]];
   let src = type === 'thunderbird' ? MODELS.Parrot : (SOLDIER.includes(type) ? MODELS.Soldier : null);
   if (casterSrc) { src = casterSrc; body.traverse(o => { if (o.isMesh) o.visible = false; }); }
-  const dressed = !casterSrc && type !== 'knight' && DRESS[type] && src;   // the knight is authored in dressUnit
+  const dressed = !casterSrc && type !== 'knight' && type !== 'frost' && DRESS[type] && src;   // knight + frost are authored in dressUnit
   if (dressed) body.traverse(o => { if (o.isMesh) o.visible = false; });   // the old hat, orb and staff kit is replaced by the dressing
   const preKids = body.children.slice();   // the procedural body and its old kit pieces
   if (src) {
@@ -628,9 +930,16 @@ export function buildUnit(type, team) {
       // the soldier body replaces the procedural one entirely: the old kit pieces (the giant's
       // shoulder box, the knight's cone helm, the archers' torus bow) were still drawing over it
       for (const c of preKids) c.visible = false;
-      g.updateMatrixWorld(true); dressUnit(model, g, type);
+      g.updateMatrixWorld(true); dressUnit(model, g, type, team);
     }
     g.userData.mixer = mixer; g.userData.acts = acts; gm = 1;
+    // anim batch 1: expose the rig's bones under stripped names (Hips, Spine1,
+    // RightArm, ...) so the signature-attack engine in attacks.js/main.js can pose
+    // them additively over the clip. base quaternions are NOT stored: the mixer
+    // rewrites every bone each frame before the engine adds its offsets.
+    const boneMap = {};
+    model.traverse(o => { if (o.isBone) boneMap[o.name.replace(/^mixamorig:?/, '')] = o; });
+    g.userData.bones = boneMap;
   }
 
   const disc = new THREE.Mesh(new THREE.RingGeometry(.52, .72, 28), new THREE.MeshBasicMaterial({ color: tc, transparent: true, opacity: .75, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));

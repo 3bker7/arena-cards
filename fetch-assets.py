@@ -1,7 +1,9 @@
 import json, os, urllib.request
 
 OUT = os.path.join(os.path.dirname(__file__), 'public')
-MODELS = ['boulder_01', 'rock_moss_set_01', 'dead_tree_trunk_02', 'pine_sapling_small',
+# pine_sapling_small removed in batch 4: the game never loads it (not in env.js MODELS),
+# so its 17 MB .bin was pure dead weight in public/ and in every dist copy.
+MODELS = ['boulder_01', 'rock_moss_set_01', 'dead_tree_trunk_02',
           'shrub_01', 'fern_02', 'wooden_barrels_01', 'modular_fort_01']
 TEX = ['rocky_terrain_02']
 

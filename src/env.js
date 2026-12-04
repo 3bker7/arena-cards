@@ -57,8 +57,13 @@ function clearOf(x, z) {
 }
 
 
-// vertex-clustering decimation: the scans are 30k-400k triangles each and get repeated dozens of times
-const GRID = { boulder_01: 22, rock_moss_set_01: 26, dead_tree_trunk_02: 34, shrub_01: 12, fern_02: 16, wooden_barrels_01: 40, modular_fort_01: 34, pine_sapling_small: 8 };
+// vertex-clustering decimation: the scans are 30k-400k triangles each and get repeated dozens of times.
+// grid sizes tuned in batch 4 (tools/measure-env.mjs): the old grids left rock_moss at 16.5k tris and
+// the barrels at 22.7k tris per placement — photogrammetry detail nobody can see at battlefield distance.
+// batch 5 fish fix: shrub_01 at GRID 12 collapsed to 2 tris (invisible shrubs) — its foliage
+// clusters far more coarsely than the rock scans. GRID 48 measures 494 tris/shrub
+// (tools/measure-env.mjs): a readable low-poly bush, ~+33k placed tris over ~67 shrubs.
+const GRID = { boulder_01: 15, rock_moss_set_01: 13, dead_tree_trunk_02: 26, shrub_01: 48, fern_02: 11, wooden_barrels_01: 12, modular_fort_01: 20, pine_sapling_small: 8 };
 function simplify(geo, N) {
   const pos = geo.attributes.position, uv = geo.attributes.uv, idx = geo.index;
   const n = pos.count;
@@ -102,10 +107,17 @@ export function setPropBudget(keep) {
 export function setSceneryDensity(k) {
   for (const im of SCENERY) { if (im.userData.trees) continue; im.count = Math.max(0, Math.round((im.userData.full || im.count) * k)); }
 }
-// the forest is the look of this game: it thins, but it never drops below a readable stand
+// the forest is the look of this game: it thins, but it never drops below a readable stand.
+// backdrop trees (userData.far: the belt extras and the beyond-arena scatter) are exempt from
+// that floor — they may thin far harder, because at their distance only the mass reads.
 export function setTreeDensity(k) {
   const kk = Math.max(.8, Math.min(1, k));
-  for (const im of SCENERY) { if (!im.userData.trees) continue; im.count = Math.max(0, Math.round((im.userData.full || im.count) * kk)); }
+  const kf = Math.max(.3, Math.min(1, 2 * k - 1));
+  for (const im of SCENERY) {
+    if (!im.userData.trees) continue;
+    const f = im.userData.far ? kf : kk;
+    im.count = Math.max(0, Math.round((im.userData.full || im.count) * f));
+  }
 }
 
 export async function loadEnv(scene, renderer) {
@@ -309,7 +321,7 @@ export async function loadEnv(scene, renderer) {
       flat.push(mm(xx, .07, zz, rr(.8, 1.5), 1, rr(.8, 1.5), rnd() * 6));
     }
   }
-  { const im = new THREE.InstancedMesh(stoneG, stoneM2, flat.length); flat.forEach((m, i) => im.setMatrixAt(i, m)); im.receiveShadow = true; im.castShadow = true; scene.add(im); }
+  { const im = new THREE.InstancedMesh(stoneG, stoneM2, flat.length); flat.forEach((m, i) => im.setMatrixAt(i, m)); im.receiveShadow = true; im.castShadow = false; scene.add(im); }   // flat stones at water level: a cast shadow nobody can see
 
   // trees: five original species. A visible tapered trunk with a root flare, foliage built from several
   // irregular blobs at different heights, and a bare species for dead timber. Nothing is placed in a lane.
@@ -379,7 +391,7 @@ export async function loadEnv(scene, renderer) {
       pine(x + Math.cos(a2) * r2, z + Math.sin(a2) * r2, s * .42, far, 'bush', y);
     }
   };
-  const instanced = (_model, mats, shadow) => {
+  const instanced = (_model, mats, shadow, far = false) => {
     const cc = new THREE.Color();
     for (const k in geos) {
       const L = mats[k]; if (!L.length) continue;
@@ -387,7 +399,7 @@ export async function loadEnv(scene, renderer) {
       L.forEach((m, i) => { im.setMatrixAt(i, m); const v = .86 + trnd() * .28; im.setColorAt(i, cc.setRGB(v, v * (.98 + trnd() * .06), v * .96)); });
       im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
       im.castShadow = shadow; im.receiveShadow = true; scene.add(im);
-      im.userData.full = im.count; im.userData.trees = true; SCENERY.push(im);
+      im.userData.full = im.count; im.userData.trees = true; im.userData.far = far; SCENERY.push(im);
     }
   };
   const pineMats = treeMats, pineMatsFar = treeMatsFar;
@@ -441,8 +453,10 @@ export async function loadEnv(scene, renderer) {
     const out = near ? rr(6, 12) : rr(3, 9);
     const bx = Math.cos(a) * (AX2 + out), bz = Math.sin(a) * (AZ2 + out);
     pine(bx, bz, near ? rr(.9, 1.4) : rr(1.1, 1.9), true);
-    if (rnd() < .85) pine(bx + rr(-4, 4), bz + rr(-4, 4), rr(.7, 1.4), true);
-    if (rnd() < .5) pine(bx + rr(-5, 5), bz + rr(-5, 5), rr(.6, 1.2), true);
+    // the two depth rows behind the belt line are backdrop only: thinned in batch 4,
+    // the belt line itself (the pine above) is untouched
+    if (rnd() < .65) pine(bx + rr(-4, 4), bz + rr(-4, 4), rr(.7, 1.4), true);
+    if (rnd() < .35) pine(bx + rr(-5, 5), bz + rr(-5, 5), rr(.6, 1.2), true);
     // feather the edge: density falls off gradually into the field over ten to fifteen metres
     for (let k = 0; k < 4; k++) {
       if (rnd() < .45) continue;
@@ -456,13 +470,15 @@ export async function loadEnv(scene, renderer) {
     if (rnd() < .12) propQueue.push(['boulder_01', bx + rr(-4, 4), bz + rr(-4, 4), rr(.9, 1.6), rnd() * 6.283, false]);
   }
 
-  for (let i = 0; i < 3200; i++) {
+  // beyond-arena backdrop scatter: pure silhouette mass at distance, so batch 4 cuts the
+  // attempt count and steepens the falloff — the arena frame itself is placed elsewhere
+  for (let i = 0; i < 2000; i++) {
     const a = rnd() * 6.283, r = 1 + Math.pow(rnd(), .72) * 2.4;
     const x = Math.cos(a) * RX * r, z = Math.sin(a) * RZ * r;
     if (Math.abs(x) > 180 || Math.abs(z) > 180) continue;
     const d = clearDist(x, z);
     if (d < 1) continue;
-    if (rnd() > Math.max(.05, 1.25 - d * .5)) continue;
+    if (rnd() > Math.max(.04, 1.12 - d * .55)) continue;
     pine(x, z, rr(.75, 1.6) * (1 - Math.min(.45, (d - 1) * .22)), true, 'far');
   }
   for (let i = 0; i < 120; i++) {
@@ -475,7 +491,7 @@ export async function loadEnv(scene, renderer) {
   // the trees were generated into matrices but never instanced: without these two calls the
   // whole forest is built and thrown away, which is why the field looked bare
   instanced(null, pineMats, true);
-  instanced(null, pineMatsFar, false);
+  instanced(null, pineMatsFar, false, true);
   return { ground, count: MODELS.length };
 }
 
@@ -505,6 +521,7 @@ export async function loadProps(scene) {
   };
   // static dressing is baked per material into a few big meshes: one draw call each instead of one per mesh
   const baked = new Map();   // material -> geometries
+  const bakedShadow = new Map();   // material -> any placement asked for a shadow (the flag add() always received but bakeAll used to drop)
   const add = (model, x, z, s, rotY, shadow) => {
     const g = gltfs[model]; if (!g) return;
     const k = baseScale(model) * s;
@@ -520,12 +537,15 @@ export async function loadProps(scene) {
       const ng = geo.index ? geo.toNonIndexed() : geo;
       if (!baked.has(o.material)) baked.set(o.material, []);
       baked.get(o.material).push(ng);
+      if (shadow) bakedShadow.set(o.material, true);
     });
   };
   const bakeAll = () => {
     for (const [mat, list] of baked) {
       const merged = mergeGeometries(list, false); if (!merged) continue;
-      const m = new THREE.Mesh(merged, mat); m.castShadow = true; m.receiveShadow = true; scene.add(m);
+      // foliage dressing (shrubs/ferns, placed with shadow=false) no longer pays shadow-pass cost;
+      // rocks, trunks, barrels and the fort keep casting, as their placements asked
+      const m = new THREE.Mesh(merged, mat); m.castShadow = !!bakedShadow.get(mat); m.receiveShadow = true; scene.add(m);
       m.userData.tri = (merged.index ? merged.index.count : merged.attributes.position.count) / 3;
       PROPS.push(m);
     }

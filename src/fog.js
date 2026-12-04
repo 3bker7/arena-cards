@@ -40,6 +40,7 @@ export function createFog(scene, W, L) {
       attribute vec4 aSeed; attribute float aTile; attribute float aAlpha;
       uniform float uTime;
       varying vec2 vUv; varying float vTile; varying float vAlpha; varying float vFade;
+      varying vec4 vSeed; varying float vQuadY;
       void main(){
         vec3 ip = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
         float sc = length(instanceMatrix[0].xyz);
@@ -71,20 +72,58 @@ export function createFog(scene, W, L) {
         else if (rot > 1.5) tuv = -tuv;
         else if (rot > 0.5) tuv = vec2(tuv.y, -tuv.x);
         if (aSeed.z > 0.5) tuv.x = -tuv.x;
+        // realism pass (field team): a very slow per-puff roll — direction and rate from
+        // the seed, a full turn takes minutes — so no billboard sits frozen in its
+        // stamped pose. the 0.86 shrink keeps the rotated corners inside the atlas
+        // tile, where alpha is already near zero, so a neighbour tile never bleeds in.
+        float ra = T * (aSeed.y - 0.5) * 0.10;
+        float ca = cos(ra), sa = sin(ra);
+        tuv = mat2(ca, -sa, sa, ca) * tuv * 0.86;
         vUv = tuv + 0.5; vTile = aTile; vAlpha = aAlpha; vFade = fade;
+        vSeed = aSeed; vQuadY = position.y + 0.5;
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: `
       uniform sampler2D tAtlas;
+      uniform float uTime;
       varying vec2 vUv; varying float vTile; varying float vAlpha; varying float vFade;
+      varying vec4 vSeed; varying float vQuadY;
+      // cheap hash value noise for edge erosion: two octaves, no texture fetch, and the
+      // domain is the puff's own 0..1 quad, so the ALU cost is bounded by the smoke
+      // pixels already being blended — it adds no pass, no texture and no draw call
+      float shash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+      float snoise(vec2 p){
+        vec2 i = floor(p); vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = shash(i); float b = shash(i + vec2(1.0, 0.0));
+        float c = shash(i + vec2(0.0, 1.0)); float d = shash(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
       void main(){
         vec2 cell = vec2(mod(vTile, 3.0), floor(vTile / 3.0));
         float d = texture2D(tAtlas, (cell + vUv) / 3.0).r;
-        float a = pow(d, 0.85) * vAlpha * vFade;
+        // erosion: slowly drifting noise eats the silhouette, hardest where the atlas
+        // density is already low, so the rim dissolves into irregular wisps instead of
+        // ending on the stamped circular edge of the tile — the biggest single reason
+        // the bank read as cartoon solids. the dense core is barely touched.
+        vec2 np = vUv * 5.0 + vSeed.xy * 41.0;
+        float n = snoise(np + vec2(uTime * 0.013, -uTime * 0.009)) * 0.65
+                + snoise(np * 2.3 - vec2(uTime * 0.021, uTime * 0.006) + vSeed.z * 17.0) * 0.35;
+        float er = clamp(d - (1.0 - n) * 0.46 * (1.0 - d * 0.85), 0.0, 1.0);
+        float a = pow(er, 0.9) * vAlpha * vFade * 1.12;
         if (a < 0.01) discard;
-        vec3 shade = vec3(0.255, 0.275, 0.315);
-        vec3 lit = vec3(0.760, 0.735, 0.700);
-        vec3 col = mix(shade, lit, smoothstep(0.15, 0.85, d));
+        // real war smoke colour: a dust grey-brown body, cool and dark at the shadowed
+        // base, warm where the sun catches the top of the billow; each puff is tinted
+        // slightly differently from its own seed so the bank is not one flat colour
+        float top = clamp(vQuadY, 0.0, 1.0);
+        float light = smoothstep(0.12, 0.88, d) * 0.52 + top * 0.48;
+        vec3 shade = vec3(0.225, 0.205, 0.185);
+        vec3 mid   = vec3(0.455, 0.425, 0.385);
+        vec3 lit   = vec3(0.845, 0.790, 0.700);
+        vec3 col = mix(shade, mid, smoothstep(0.05, 0.55, d));
+        col = mix(col, lit, clamp(light - 0.18, 0.0, 1.0));
+        col *= mix(vec3(0.96, 0.97, 1.02), vec3(1.05, 1.01, 0.93), vSeed.z);
+        col *= 0.92 + 0.16 * vSeed.w;
         gl_FragColor = vec4(col, clamp(a, 0.0, 0.96));
       }`
   });

@@ -4,6 +4,7 @@ import { FX, ring, updateRings } from './fx.js';
 import { sfx, unlockAudio, ambienceStart, ambienceStop } from './audio.js';
 import { loadEnv, loadProps, waterAt, dryPoint, riverC, CROSSINGS, CROSS_HW, RIVER_HW, FORESTS, LAKES, XK, setSceneryDensity, setTreeDensity, setPropBudget } from './env.js';
 import { createFog, BRUSH } from './fog.js';
+import { skillFor, newAtkState, advanceAtk, atkT01, sampleKeys, walkTimeScale, locoOf, WALK_DUR } from './attacks.js';
 
 const Q = new URLSearchParams(location.search);
 const SPACING = Q.get('spacing') === 'old' ? 1 : (+Q.get('spacing') || (innerWidth / innerHeight < .9 ? 2.85 : 1.2));   // 1.34 widens the field for longer wars
@@ -59,11 +60,12 @@ function dmgNumber(x, y, z, amt) {
   dmgLayer.appendChild(el);
   DMG.push({ x, y, z, t: .45, el });
 }
+const _dmgV = new THREE.Vector3();   // batch 5: shared temp — updateDmg runs every frame
 function updateDmg(dt) {
   for (let i = DMG.length - 1; i >= 0; i--) {
     const d = DMG[i]; d.t -= dt;
     if (d.t <= 0) { if (d.el.parentNode) d.el.parentNode.removeChild(d.el); DMG.splice(i, 1); continue; }
-    const p = new THREE.Vector3(d.x, d.y + (.45 - d.t) * 3.0, d.z).project(camera);
+    const p = _dmgV.set(d.x, d.y + (.45 - d.t) * 3.0, d.z).project(camera);
     d.el.style.left = ((p.x + 1) / 2 * innerWidth).toFixed(1) + 'px';
     d.el.style.top = ((1 - p.y) / 2 * innerHeight).toFixed(1) + 'px';
     d.el.style.opacity = String(Math.min(.9, d.t * 3.2));
@@ -350,9 +352,27 @@ function snapshotFlashBase(obj) {
   // the frame loop's hit-flash writes emissiveIntensity on every mesh material of a
   // unit; remember what buildUnit left behind so a reused group can be restored to
   // exactly that state instead of inheriting whatever the last flash left over.
-  const list = [];
-  obj.traverse(o => { if (o.isMesh && o.material && o.material.emissiveIntensity !== undefined) list.push([o.material, o.material.emissiveIntensity]); });
+  // batch 5: the same one-time traverse also registers flashMats — the de-duplicated
+  // list of emissive-capable materials the frame loop writes to while a unit is
+  // flashing, so the flash no longer traverses the whole object tree every frame.
+  // both lists are built once per build and survive pool reuse untouched.
+  const list = [], mats = [], seen = new Set(), all = [], allSeen = new Set();
+  obj.traverse(o => {
+    if (!o.isMesh || !o.material) return;
+    const ms = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of ms) {
+      // anim batch 2: allMats is every material this build OWNS (shared dress
+      // materials excluded — fading one would fade every unit wearing it).
+      // it drives shadow's recover fade; restored in resetUnitGroup.
+      if (!isSharedMaterial(m) && !allSeen.has(m)) { allSeen.add(m); all.push(m); }
+      if (m.emissiveIntensity === undefined) continue;
+      list.push([m, m.emissiveIntensity]);
+      if (!seen.has(m)) { seen.add(m); mats.push(m); }
+    }
+  });
   obj.userData.flashBase = list;
+  obj.userData.flashMats = mats;
+  obj.userData.allMats = all;
 }
 
 function resetUnitGroup(obj) {
@@ -360,6 +380,9 @@ function resetUnitGroup(obj) {
   obj.visible = true;
   obj.rotation.set(0, 0, 0);
   if (ud.flashBase) for (const [m, ei] of ud.flashBase) m.emissiveIntensity = ei;
+  // anim batch 2: a group pooled mid-fade (shadow died while fading) must come
+  // back opaque — restore every owned material's opacity/transparent flag.
+  if (ud.allMats) for (const m of ud.allMats) { m.opacity = 1; m.transparent = false; }
   // animation back to the state buildUnit leaves behind: every action playing from
   // t=0, Walk silent, Idle (and the parrot's flap) at full weight, posed once so a
   // reused unit never shows a T-pose or the previous life's last frame.
@@ -372,6 +395,8 @@ function resetUnitGroup(obj) {
     ud.mixer.update(.01);
   }
   if (ud.limbs) for (const k of ['legL', 'legR', 'armL', 'armR']) if (ud.limbs[k]) ud.limbs[k].rotation.x = 0;
+  // anim batch 1: undo any bob/lean the procedural layer left on the body group
+  if (ud.limbs && ud.limbs.body && ud.bodyBaseY !== undefined) { ud.limbs.body.position.y = ud.bodyBaseY; ud.limbs.body.rotation.x = 0; }
   ud.animT = Math.random() * 6;
   if (ud.poolScale !== undefined) obj.scale.setScalar(ud.poolScale);
 }
@@ -436,6 +461,9 @@ function spawnUnit(type, team, x, z, delay = 0) {
   const e = {
     type, team, C, x, z, hp: C.hp, maxhp: C.hp, r: .45 * (C.scale || 1), cd: Math.random() * .3,
     target: null, dead: false, spawn: .001 + delay, atkT: 0, slow: 0, stun: 0, walk: 0, moved: 0,
+    // anim batch 1: locomotion + attack-engine state lives on the entity (fresh
+    // per spawn), never on the pooled object — pool reuse is clean by construction.
+    walkTS: walkTimeScale(type, C), walkW: 0, bobPh: Math.random() * 6, atkCount: 0, atkState: null, pendingHit: null, atkDash: 0, atkY: 0, atkDashMax: 0,
     obj: obtainUnitObj(type, team)
   };
   e.obj.position.set(x, 0, z); e.obj.scale.multiplyScalar(1.42); scene.add(e.obj); ents.push(e); if (type === 'giant') sfx('giantRoar', .5);
@@ -485,6 +513,7 @@ function damage(e, amt, src) {
 
 function die(e, src) {
   e.dead = true;
+  e.pendingHit = null; e.atkState = null;   // anim batch 1: a dead attacker's scheduled strike whiffs with him
   if (e.tower) {
     const other = e.team === 0 ? 1 : 0;
     crowns[other] += e.king ? 3 : 1;
@@ -585,8 +614,106 @@ const HIT_SFX = {
   wizard: 'castMagic', frost: 'castIce', thunderbird: 'castLightning',
   mender: 'heal',
 };
+// ---------- anim batch 1: signature attack engine wiring (attacks.js) ----------
+// atkTrace is the verification hook: every engine attack records when its strike
+// was scheduled (t0 + strikeAt) and when damage was actually applied.
+const atkTrace = [];
+let hitStopT = 0;
+const BONE_ALIAS = { spine: 'Spine1', head: 'Head', armR: 'RightArm', foreR: 'RightForeArm', armL: 'LeftArm', foreL: 'LeftForeArm', hips: 'Hips', shoulderR: 'RightShoulder', shoulderL: 'LeftShoulder' };
+const D2R = Math.PI / 180, _aq = new THREE.Quaternion(), _ae = new THREE.Euler();
+// pose the rig bones along the skill's curves, additively over the clip pose.
+// the mixer rewrites every bone earlier in this same frame, so offsets never
+// accumulate and there is nothing to restore when the skill ends.
+function applyAtkPose(e) {
+  const st = e.atkState, ud = e.obj && e.obj.userData;
+  if (!st || !ud || !ud.bones) { e.atkDash = 0; e.atkY = 0; return; }
+  const t = atkT01(st), bones = st.skill.bones || {};
+  for (const name of Object.keys(bones)) {
+    const bone = ud.bones[BONE_ALIAS[name] || name]; if (!bone) continue;
+    const tr = bones[name];
+    _ae.set(sampleKeys(tr.x, t) * D2R, sampleKeys(tr.y, t) * D2R, sampleKeys(tr.z, t) * D2R);
+    _aq.setFromEuler(_ae);
+    bone.quaternion.multiply(_aq);
+  }
+  e.atkDash = st.skill.rootDash ? sampleKeys(st.skill.rootDash, t) : 0;
+  // anim batch 2: the vertical root track (flyer hop/dive) and shadow's fade.
+  e.atkY = st.skill.rootY ? sampleKeys(st.skill.rootY, t) : 0;
+  if (st.skill.fade) applyAtkFade(e, st, t);
+}
+// shadow's signature: across the recover he sinks to 25% opacity and returns
+// by the end of it. only materials this build owns (allMats) are touched;
+// restoreFade runs when the skill ends, and resetUnitGroup re-restores on
+// pool reuse, so a fade can never leak into a group's next life.
+function applyAtkFade(e, st, t01) {
+  const ud = e.obj && e.obj.userData; if (!ud || !ud.allMats) return;
+  const strikeT = st.skill.strikeAt / st.total;
+  let f = 0;
+  if (t01 > strikeT) { const r = (t01 - strikeT) / (1 - strikeT); f = r < .3 ? r / .3 : (r > .8 ? Math.max(0, (1 - r) / .2) : 1); }
+  const op = 1 - .75 * f;
+  for (const m of ud.allMats) { m.transparent = op < 1; m.opacity = op; }
+}
+function restoreFade(e) {
+  const ud = e.obj && e.obj.userData;
+  if (ud && ud.allMats) for (const m of ud.allMats) { m.opacity = 1; m.transparent = false; }
+}
+// the strike frame arrives: re-validate the target (spec: dead or out of area =
+// whiff, the motion still plays out), then land everything the legacy instant
+// attack used to land at start — damage, sound, fx, splash/slow/chain, hitStop.
+function resolveHit(e) {
+  const p = e.pendingHit; if (!p) return;
+  const C = e.C, tgt = p.tgt, skill = e.atkState ? e.atkState.skill : null;
+  // anim batch 2: a multi-strike skill (reaper_x) resolves once per strike
+  // frame. pendingHit survives until the LAST strike; each strike
+  // re-validates the target on its own (a strike can whiff while a later one
+  // lands) and carries its own dmgMuls fraction of the snapshotted damage —
+  // the fractions sum to 1, so the per-attack total is the legacy number.
+  const st = e.atkState;
+  const nStrikes = st && st.strikes ? st.strikes.length : 1;
+  const idx = st ? Math.min(nStrikes - 1, Math.max(0, st.fired - 1)) : 0;
+  if (idx >= nStrikes - 1) e.pendingHit = null;
+  const reach = C.range + (tgt && tgt.r !== undefined ? tgt.r : e.r || 0);
+  const live = !!(tgt && !tgt.dead && dist(e, tgt) <= reach + .45);
+  if (p.rec) { if (p.rec.applied === null) p.rec.applied = time; p.rec.strikes.push(time); p.rec.whiff = !live; }
+  if (!live) return;
+  const dmg = p.dmg * (skill && skill.dmgMuls ? (skill.dmgMuls[idx] ?? 1) : 1);
+  if (!(e.team === 1 && e.obj && !e.obj.visible)) sfx(HIT_SFX[e.type] || (C.dmg >= 120 || C.bomb ? 'hitBig' : 'hit'), .07);
+  if (e.type === 'giant' && Math.random() < .35) sfx('giantRoar', .5);
+  e.revealT = 1.1;
+  damage(tgt, dmg, e);
+  FX.burst(tgt.x, 1.1, tgt.z, e.team === 0 ? 0x9ec8ff : 0xffa0a8, 5, 3, .3, .7);
+  // secondary effects ride the FIRST strike only, exactly as the single
+  // legacy hit applied them once (multi-strike types carry none of them).
+  if (idx === 0) {
+    if (C.splash) for (const o of ents) if (!o.dead && o.team !== e.team && o !== tgt && dist(o, tgt) < C.splash) damage(o, dmg * .5, e);
+    if (C.slowHit && tgt.C) tgt.slow = 1.3;
+    if (C.chain) { let n = 0; for (const o of ents) { if (n >= 2 || o.dead || o.team === e.team || o === tgt) continue; if (dist(o, tgt) < 4) { damage(o, dmg * .55, e); n++; } } }
+  }
+  if (skill && skill.hitStop > 0) hitStopT = Math.max(hitStopT, skill.hitStop);
+}
+
 function attack(e, tgt) {
   const C = e.C;
+  const skill = skillFor(e.type, e.atkCount || 0);
+  if (skill) {
+    // engine path (melee-heavy family this batch): starting the attack only
+    // starts the MOTION. damage waits for the strike frame — see resolveHit,
+    // driven by advanceAtk in stepUnit. cooldown and damage numbers untouched;
+    // windup+recover fit inside C.cd by the spec's guard (checked in the report).
+    e.atkCount = (e.atkCount || 0) + 1;
+    e.cd = C.cd; e.atkT = .18;
+    let dmg = C.dmg;
+    if (C.charge && e.moved > 5) dmg *= 1.6;
+    if (C.ambush && !e.usedAmbush) { dmg *= 1.7; e.usedAmbush = true; }
+    // anim batch 2: jitter shifts the whole state clock (pose + strikes
+    // together) so goblin trios and archer pairs stagger per individual;
+    // dashToTarget captures the dive's travel distance at attack start.
+    e.atkState = newAtkState(skill, skill.jitter ? Math.random() * skill.jitter : 0);
+    e.atkDashMax = skill.dashToTarget ? Math.max(0, dist(e, tgt) - ((tgt && tgt.r) || .5)) : 0;
+    const rec = { type: e.type, skill: skill.id, t0: time, strikeAt: skill.strikeAt, applied: null, strikes: [], whiff: false };
+    atkTrace.push(rec); if (atkTrace.length > 200) atkTrace.shift();
+    e.pendingHit = { tgt, dmg, rec };
+    return;
+  }
   if (!(e.team === 1 && e.obj && !e.obj.visible)) sfx(HIT_SFX[e.type] || (C.dmg >= 120 || C.bomb ? 'hitBig' : 'hit'), .07);
   if (e.type === 'giant' && Math.random() < .35) sfx('giantRoar', .5);
   e.revealT = 1.1;
@@ -611,9 +738,14 @@ function inVision(x, z) {
   for (const f of FLAMES) if (Math.hypot(f.x - x, f.z - z) < FLAME_R + .5) return true;
   return false;
 }
-function updateHidden(e, dt) {
-  if (e.tower) return;
-  e.revealT = Math.max(0, (e.revealT || 0) - dt);
+// batch 5 (plan step 1.6): the visibility scans below are O(ents) each, and this used
+// to run for every entity on every frame — O(n²) hypot calls per frame for a question
+// whose answer cannot visibly change faster than a few times a second. now the scans
+// recompute at a staggered cadence: step() hands each unit a turn once every 3 frames
+// (a rotating third per frame, ~10-20 Hz depending on frame rate), while the cheap
+// per-frame parts — the revealT countdown (unchanged, in seconds) and the camo ring's
+// position/pulse — still run every frame in stepUnit.
+function recomputeHidden(e) {
   const inB = CONCEAL.some(([bx, bz, br]) => Math.hypot(e.x - bx, e.z - bz) < br);
   const foeNear = ents.some(o => !o.dead && !o.tower && o.team !== e.team && Math.hypot(o.x - e.x, o.z - e.z) < 3);
   const lit = FLAMES.some(f => Math.hypot(f.x - e.x, f.z - e.z) < FLAME_R);
@@ -621,24 +753,30 @@ function updateHidden(e, dt) {
   e.inB = inB;
   e.hid = inB && e.revealT <= 0 && !foeNear && !lit && !towerLit;
   if (e.team === 1) e.obj.visible = !e.hid && inVision(e.x, e.z);
-  else {
-    if (inB && !e.camo) {
-      e.camo = new THREE.Mesh(new THREE.RingGeometry(.7, .95, 32), new THREE.MeshBasicMaterial({ color: 0x66ff88, transparent: true, opacity: .8, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
-      e.camo.rotation.x = -Math.PI / 2; scene.add(e.camo);
-    }
-    if (e.camo) { e.camo.visible = inB; e.camo.position.set(e.x, .12, e.z); e.camo.scale.setScalar(1 + Math.sin(time * 5) * .08); }
+  else if (inB && !e.camo) {
+    e.camo = new THREE.Mesh(new THREE.RingGeometry(.7, .95, 32), new THREE.MeshBasicMaterial({ color: 0x66ff88, transparent: true, opacity: .8, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+    e.camo.rotation.x = -Math.PI / 2; scene.add(e.camo);
   }
+}
+function updateCamo(e) {
+  if (e.camo) { e.camo.visible = !!e.inB; e.camo.position.set(e.x, .12, e.z); e.camo.scale.setScalar(1 + Math.sin(time * 5) * .08); }
 }
 
 const CONCEAL = BRUSH.concat(FORESTS);
-function stepUnit(e, dt) {
+function stepUnit(e, dt, doVision) {
   if (e.dead) return;
   if (e.spawn > 0) { e.spawn -= dt; const k = Math.max(0, Math.min(1, 1 - e.spawn / .35)); e.obj.scale.setScalar((e.C.scale || 1) * UNIT_SCALE * k); if (e.spawn <= 0) e.obj.scale.setScalar((e.C.scale || 1) * UNIT_SCALE); return; }
   if (e.stun > 0) { e.stun -= dt; return; }
   if (e.slow > 0) e.slow -= dt;
   e.cd -= dt; e.atkT = Math.max(0, e.atkT - dt);
+  // anim batch 1: advance the attack scheduler on the same clock the pose uses.
+  // (it sits after the stun return, so a stunned attacker's windup — and his
+  // strike — pause with him, exactly as the spec's interrupt rule intends.)
+  if (e.atkState) { const ev = advanceAtk(e.atkState, dt); if (ev === 'strike') resolveHit(e); else if (ev === 'done') { if (e.atkState.skill.fade) restoreFade(e); e.atkState = null; e.atkDash = 0; e.atkY = 0; e.atkDashMax = 0; } }
   const C = e.C;
-  updateHidden(e, dt);
+  e.revealT = Math.max(0, (e.revealT || 0) - dt);   // batch 5: countdown stays per-frame; only the scans stagger
+  if (doVision) recomputeHidden(e);
+  if (e.team !== 1) updateCamo(e);
   if (C.heal) for (const o of ents) {
     if (o === e || o.dead || o.tower || o.team !== e.team || o.hp >= o.maxhp) continue;
     if (dist(o, e) < 3.6) { o.hp = Math.min(o.maxhp, o.hp + C.heal * dt); if (Math.random() < dt * 6) FX.spawn(o.x, 1.4, o.z, 0, 1.2, 0, 0x7dffb0, .6, .5); }
@@ -689,19 +827,35 @@ function stepUnit(e, dt) {
     e.moved += sp; e.walk += sp;
     e.obj.rotation.y = face;
   } else if (e.cd <= 0) attack(e, tgt);
-  e.obj.position.set(e.x, e.C.flying ? 2.2 + Math.sin(time * 2 + e.obj.userData.animT) * .18 : 0, e.z);
+  e.obj.position.set(e.x, (e.C.flying ? 2.2 + Math.sin(time * 2 + e.obj.userData.animT) * .18 : 0) + (e.atkY || 0), e.z);
+  if (e.atkDash) { const ry = e.obj.rotation.y, dm = e.atkDashMax || 1; e.obj.position.x += Math.sin(ry) * e.atkDash * dm; e.obj.position.z += Math.cos(ry) * e.atkDash * dm; }
   const ud = e.obj.userData;
+  const moving = d > reach;
+  // anim batch 1 (step 2.1): crossfade weight, lerped over ~0.15s — shared by the
+  // clip path and the procedural layer below, so both fade in/out together.
+  e.walkW = Math.max(0, Math.min(1, (e.walkW || 0) + (moving ? dt : -dt) / .15));
   if (ud.mixer) {
+    // the Walk clip now runs at the speed the feet need (attacks.js STRIDE:
+    // timeScale = speed / (authored stride x body scale)) — no more foot
+    // sliding, and a slowed unit's clip slows with its body.
+    if (ud.acts && ud.acts.Walk) { ud.acts.Walk.weight = e.walkW; ud.acts.Walk.timeScale = (e.walkTS || 1) * (e.slow > 0 ? .45 : 1); }
+    if (ud.acts && ud.acts.Idle) ud.acts.Idle.weight = 1 - e.walkW;
     ud.mixer.update(dt);
-    const moving = d > reach;
-    if (ud.acts && ud.acts.Walk) ud.acts.Walk.weight = moving ? 1 : 0;
-    if (ud.acts && ud.acts.Idle) ud.acts.Idle.weight = moving ? 0 : 1;
+    if (e.atkState) applyAtkPose(e);
   }
   const L = e.obj.userData.limbs;
   if (L) {
     const sw = Math.sin(e.walk * 6) * (d > reach ? .5 : .12);
     L.legL.rotation.x = sw; L.legR.rotation.x = -sw;
     L.armL.rotation.x = -sw * .7; L.armR.rotation.x = sw * .7 + (e.atkT > 0 ? -1.1 : 0);
+    // procedural layer: body bob on the stride clock (same walkTS / WALK_DUR as
+    // the clip, so the bob lands on the footsteps) + a forward lean that grows
+    // with the crossfade. per-type weight lives in attacks.js LOCO.
+    const lc = locoOf(e.type);
+    if (ud.bodyBaseY === undefined) ud.bodyBaseY = L.body.position.y;
+    e.bobPh = (e.bobPh || 0) + (moving ? dt * (e.walkTS || 1) / WALK_DUR * Math.PI * 2 : 0);
+    L.body.position.y = ud.bodyBaseY + Math.abs(Math.sin(e.bobPh)) * lc.bob * e.walkW;
+    L.body.rotation.x = lc.lean * e.walkW;
   }
 }
 
@@ -824,6 +978,7 @@ function spawnWave() {
     for (let i = 0; i < n; i++) spawnUnit(kind, tm, lane + (i - 1) * 2.4, z0 + (i % 2) * 1.8, i * .14);
   }
 }
+let visPhase = 0;   // batch 5: which third of the field gets its vision scans this frame
 function step(dt) {
   if (over) return;
   time += dt;
@@ -832,6 +987,8 @@ function step(dt) {
   const sgEl = document.getElementById('manawrap'); if (sgEl) sgEl.classList.toggle('surge', SURGE === 2);
   mana[0] = Math.min(10, mana[0] + dt * MANA_RATE * SURGE);
   mana[1] = Math.min(10, mana[1] + dt * MANA_RATE * LV[LEVEL].mana * SURGE);
+  visPhase = (visPhase + 1) % 3;   // batch 5: rotating third for the vision/hiding scans
+  let visIdx = 0;
   waveT -= dt;
   if (waveT <= 0) { waveT = (Q.has('waves') ? 5 : 7) + Math.random() * 4; spawnWave(); }
   for (const e of ents) {
@@ -855,7 +1012,7 @@ function step(dt) {
       }
       continue;
     }
-    stepUnit(e, dt);
+    stepUnit(e, dt, (visIdx++ % 3) === visPhase);
   }
   aiStep(dt, 1);
   if (pendingTower) { pendingTimer -= dt; if (pendingTimer <= 0) resolveChoice(pendingTower, 'raze'); }
@@ -1397,7 +1554,14 @@ function frame() {
   const dt0 = clock.getDelta(), dt = Math.min(.05, dt0);
   if (window.__perf.d.length < 900) window.__perf.d.push(dt0 * 1000);
   window.__perf.info = { calls: renderer.info.render.calls, tris: renderer.info.render.triangles };
-  if (started) step(dt);
+  if (started) {
+    // anim batch 1: hit-stop — on a heavy strike the WORLD dips to 8% speed for
+    // the skill's hitStop (<= 90ms by the spec guard). only step() is dipped;
+    // bars, fx and UI keep real time, so it reads as weight, not lag.
+    let sdt = dt;
+    if (hitStopT > 0) { hitStopT -= dt; sdt = dt * .08; }
+    step(sdt);
+  }
   qualityTick(dt0);
   towerFx(dt);
   updateDmg(dt);
@@ -1405,7 +1569,14 @@ function frame() {
     if (e.flashT > 0) {
       e.flashT -= dt;
       const k = Math.max(0, e.flashT / .16);
-      if (e.obj) e.obj.traverse(o => { if (o.isMesh && o.material && o.material.emissiveIntensity !== undefined) { o.material.emissiveIntensity = 1 + 6 * k; } });
+      // batch 5: write straight to the materials registered once at build time
+      // (userData.flashMats, see snapshotFlashBase) instead of traversing the
+      // unit's whole object tree on every frame of the flash.
+      if (e.obj) {
+        if (!e.obj.userData.flashMats) snapshotFlashBase(e.obj);
+        const fm = e.obj.userData.flashMats;
+        for (let i = 0; i < fm.length; i++) fm[i].emissiveIntensity = 1 + 6 * k;
+      }
     }
     if (e.recoil) {
       e.recoil.t -= dt;
@@ -1480,6 +1651,7 @@ window.__dbg = {
   proj(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; },
   fogLayers() { return fog.layers ? fog.layers() : null; },
   poolStats() { return poolStats(); },
+  get atkTrace() { return atkTrace; },
   unitPx() { return ents.filter(e => !e.tower && e.obj).map(e => { const b = new THREE.Box3().setFromObject(e.obj); const p = projectBox(b); return { type: e.type, px: Math.round(p.maxy - p.miny), w: Math.round(p.maxx - p.minx) }; }); }
 };
 addEventListener('resize', () => {
