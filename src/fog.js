@@ -45,55 +45,75 @@ export function createFog(scene, W, L) {
   tex.colorSpace = THREE.SRGBColorSpace;
   const MW = W * 2.4, ML = L * 2.4;      // world rect the mask canvas covers
   const PW = W * 26, PL = L * 14;        // the smoke plane covers the whole visible world
-  const smokeMat = new THREE.ShaderMaterial({
-    uniforms: { tVeil: { value: tex }, uTime: { value: 0 }, uMaskScale: { value: new THREE.Vector2(PW / MW, PL / ML) },
-      tAtlas: { value: (() => { const at = buildSmokeAtlas(); const tx = new THREE.CanvasTexture(at.canvas);
-        tx.minFilter = tx.magFilter = THREE.LinearFilter; tx.generateMipmaps = false;
-        tx.wrapS = tx.wrapT = THREE.ClampToEdgeWrapping; tx.needsUpdate = true;
-        console.log('smoke atlas', at.grid + 'x' + at.grid, at.ms.toFixed(0) + 'ms'); window.__atlas = at.canvas; return tx; })() } },
-    transparent: true, depthWrite: false, depthTest: false,
-    vertexShader: `varying vec2 vUv; varying vec3 vW;
-      void main(){ vUv = uv; vW = (modelMatrix * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: `
-      uniform sampler2D tVeil; uniform sampler2D tAtlas; uniform float uTime; uniform vec2 uMaskScale;
-      varying vec2 vUv; varying vec3 vW;
-      void main(){
-        // the mask covers a fixed rect around the arena; outside it the texture clamps to solid
-        vec2 muv = (vUv - 0.5) * uMaskScale + 0.5;
-        float mask = texture2D(tVeil, muv).a;
-        // pre-baked smoke: two fetches of the same atlas at different scales and drifts,
-        // so the tiling cannot be found by eye
-        float fr = mod(floor(uTime * 10.0), 64.0);
-        vec2 cell = vec2(mod(fr, 8.0), floor(fr / 8.0));
-        vec2 P = vW.xz;
-        vec2 warp = vec2(sin(P.y * 0.021 + uTime * 0.03), cos(P.x * 0.024 - uTime * 0.025)) * 0.20;
-        vec2 tA = fract(P * 0.028 + warp + vec2(uTime * 0.016, -uTime * 0.010));
-        mat2 R = mat2(0.87, 0.50, -0.50, 0.87);
-        vec2 tB = fract(R * P * 0.0092 + warp * 0.5 + vec2(-uTime * 0.006, uTime * 0.004));
-        float sA = texture2D(tAtlas, (cell + tA * 0.9922 + 0.0039) / 8.0).r;
-        float sB = texture2D(tAtlas, (cell + tB * 0.9922 + 0.0039) / 8.0).r;
-        float churn = sA * 0.62 + sB * 0.38;
-        // body saturates, so ground and anything standing in the fog are swallowed;
-        // the rim is frayed by the smoke itself, so no arc survives
-        float m = mask + (churn - 0.5) * 0.85;
-        float cover = smoothstep(0.18, 0.55, m);
-        float depth = smoothstep(0.32, 0.72, m);
-        vec3 deepC = vec3(0.120, 0.122, 0.132);
-        vec3 warmC = vec3(0.335, 0.297, 0.256);
-        vec3 thinC = vec3(0.440, 0.398, 0.348);
-        vec3 col = mix(deepC, warmC, smoothstep(0.22, 0.82, churn));
-        col *= mix(0.78, 1.0, 1.0 - depth);
-        float edgeT = 1.0 - depth;
-        col = mix(col, thinC, edgeT * edgeT * 0.9);
-        gl_FragColor = vec4(col, cover);
-      }`
-  });
-  const plane = new THREE.Mesh(new THREE.PlaneGeometry(PW, PL), smokeMat);
-  plane.rotation.x = -Math.PI / 2;
-  plane.position.y = .9;
-  plane.renderOrder = 2;
-  scene.add(plane);
+  const atlasTex = (() => { const at = buildSmokeAtlas(); const tx = new THREE.CanvasTexture(at.canvas);
+    tx.minFilter = tx.magFilter = THREE.LinearFilter; tx.generateMipmaps = false;
+    tx.wrapS = tx.wrapT = THREE.ClampToEdgeWrapping; tx.needsUpdate = true;
+    console.log('smoke atlas', at.grid + 'x' + at.grid, at.ms.toFixed(0) + 'ms'); window.__atlas = at.canvas; return tx; })();
 
+  // three stacked sheets, not one: parallax between them is what makes the bank read as volume
+  // instead of a wash of colour laid over the field
+  const LAYERS = [{ y: 1.0, w: 0.42 }, { y: 3.0, w: 0.32 }, { y: 5.6, w: 0.22 }];
+  const smokeMats = [];
+  const group = new THREE.Group();
+  LAYERS.forEach((lay, i) => {
+    const m = new THREE.ShaderMaterial({
+      uniforms: { tVeil: { value: tex }, uTime: { value: 0 }, uLayer: { value: i },
+        uMaskScale: { value: new THREE.Vector2(PW / MW, PL / ML) }, tAtlas: { value: atlasTex } },
+      transparent: true, depthWrite: false, depthTest: true,
+      vertexShader: `varying vec2 vUv; varying vec3 vW;
+        void main(){ vUv = uv; vW = (modelMatrix * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: `
+        uniform sampler2D tVeil; uniform sampler2D tAtlas; uniform float uTime; uniform vec2 uMaskScale; uniform float uLayer;
+        varying vec2 vUv; varying vec3 vW;
+        void main(){
+          // the mask covers a fixed rect around the arena; outside it the texture clamps to solid
+          vec2 muv = (vUv - 0.5) * uMaskScale + 0.5;
+          float mask = texture2D(tVeil, muv).a;
+          float fr = mod(floor(uTime * 10.0), 64.0);
+          vec2 cell = vec2(mod(fr, 8.0), floor(fr / 8.0));
+          vec2 P = vW.xz;
+          float lay = uLayer;
+          vec2 warp = vec2(sin(P.y * 0.021 + uTime * 0.03 + lay), cos(P.x * 0.024 - uTime * 0.025 - lay)) * (0.20 + lay * 0.07);
+          vec2 tA = fract(P * (0.036 + lay * 0.012) + warp + vec2(uTime * (0.016 + lay * 0.005), -uTime * 0.010));
+          mat2 R = mat2(0.87, 0.50, -0.50, 0.87);
+          vec2 tB = fract(R * P * (0.0115 + lay * 0.0042) + warp * 0.5 + vec2(-uTime * 0.006, uTime * (0.004 + lay * 0.002)));
+          vec2 tC = fract(P * (0.055 + lay * 0.012) + vec2(uTime * 0.021, -uTime * 0.016));
+          float sA = texture2D(tAtlas, (cell + tA * 0.9922 + 0.0039) / 8.0).r;
+          float sB = texture2D(tAtlas, (cell + tB * 0.9922 + 0.0039) / 8.0).r;
+          float sC = texture2D(tAtlas, (cell + tC * 0.9922 + 0.0039) / 8.0).r;
+          float churn = sA * 0.58 + sB * 0.42;
+          // cluster the bank into lobes with gaps, so it reads as billows rather than a wash
+          float cluster = smoothstep(0.22, 0.72, sB * 0.75 + sA * 0.25);
+          // atmosphere, not a cover: a bank lying over the enemy half, thinning toward the middle,
+          // with the arena still readable through it. vision and reveals thin it locally.
+          float far = smoothstep(-2.0, -46.0, vW.z);
+          float bank = mix(0.05, 0.78, far);
+          // ragged leading edge so the near boundary never reads as a line or an arc
+          float lead = smoothstep(3.0, -13.0, vW.z) * (1.0 - smoothstep(-15.0, -32.0, vW.z));
+          bank *= mix(1.0, 0.12 + 1.45 * sC, lead * 0.9);
+          float clear = mix(0.30, 1.0, mask);
+          float w = mix(0.52, 0.28, lay / 2.0);
+          bank *= 0.30 + 1.00 * cluster;
+          float a = bank * clear * w * (0.06 + 1.45 * pow(churn, 1.5));
+          // sunlit smoke, not soot: cool grey in shade, warm near-white where it catches the key light
+          vec3 shadeC = vec3(0.520, 0.550, 0.590);
+          vec3 litC   = vec3(0.960, 0.935, 0.885);
+          vec3 col = mix(shadeC, litC, smoothstep(0.36, 0.66, churn));
+          col = mix(col, litC, 0.28 * lay);
+          gl_FragColor = vec4(col, clamp(a, 0.0, 0.70));
+        }`
+    });
+    m.uniforms.uLayer.value = i;
+    m.userData.w = lay.w;
+    smokeMats.push(m);
+    const pl = new THREE.Mesh(new THREE.PlaneGeometry(PW, PL), m);
+    pl.rotation.x = -Math.PI / 2;
+    pl.position.y = lay.y;
+    pl.renderOrder = 2 + i;
+    group.add(pl);
+  });
+  scene.add(group);
+  const plane = group;
 
   const px = (x) => (x + MW / 2) / MW * CW;
   const py = (z) => (z + ML / 2) / ML * CH;
@@ -114,7 +134,7 @@ export function createFog(scene, W, L) {
   }
 
   return {
-    plane, tex, smokeMat,
+    plane, tex, smokeMat: smokeMats[0], smokeMats,
     update(sources) {
       ctx.globalCompositeOperation = 'source-over';
       ctx.clearRect(0, 0, CW, CH);
@@ -142,7 +162,8 @@ export function createFog(scene, W, L) {
       octx.fillRect(0, 0, CW, 3); octx.fillRect(0, CH - 3, CW, 3);
       octx.fillRect(0, 0, 3, CH); octx.fillRect(CW - 3, 0, 3, CH);
       tex.needsUpdate = true;
-      smokeMat.uniforms.uTime.value = performance.now() / 1000;
+      const t = performance.now() / 1000;
+      for (const m of smokeMats) m.uniforms.uTime.value = t;
     }
   };
 }

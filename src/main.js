@@ -18,7 +18,7 @@ renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = !Q.has('noshadow');
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.02;
+renderer.toneMappingExposure = 1.20;
 document.getElementById('app').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -113,14 +113,20 @@ function fitCameraOnce() {
   place(hi);
 }
 
-scene.add(new THREE.HemisphereLight(0xd8e6ff, 0x6a5f48, 1.75));
-const sun = new THREE.DirectionalLight(0xfff2e2, 2.5);
-sun.position.set(16, 30, 14); sun.castShadow = true;
+// cool sky fill keeps shadowed sides coloured instead of black
+scene.add(new THREE.HemisphereLight(0x9ec8ff, 0x4a3f2e, 1.15));
+// warm key from one side and lower, so towers and trees throw long readable shadows across the field
+const sun = new THREE.DirectionalLight(0xffd9a8, 3.5);
+sun.position.set(-30, 26, 13); sun.castShadow = true;
 sun.shadow.mapSize.set(Q.has('lowshadow') ? 1024 : 2048, Q.has('lowshadow') ? 1024 : 2048);
 const sc0 = sun.shadow.camera;
 sc0.left = -48; sc0.right = 48; sc0.top = 44; sc0.bottom = -44; sc0.near = 1; sc0.far = 120;
 sun.shadow.bias = -.0008; sun.shadow.normalBias = .18;
 scene.add(sun);
+// cool rim from the far side: separates units and towers from the ground at game distance
+const rimLight = new THREE.DirectionalLight(0x8fbaff, 1.05);
+rimLight.position.set(14, 16, -26);
+scene.add(rimLight);
 
 const BASE = import.meta.env.BASE_URL || './';
 // boot screen: real load counts from the asset loaders, plus a slow creep so it never looks stuck
@@ -956,7 +962,7 @@ function enemyVision() {
   for (const e of ents) {
     if (e.dead || e.team === 0) continue;
     // no fog, no concealment: every structure and unit is drawn
-    if (!on) { e.seen = true; if (e.obj) e.obj.visible = true; continue; }
+    if (!on) { e.seen = true; if (e.obj) e.obj.visible = true; if (e.ghost) e.ghost.visible = false; continue; }
     let seen = false;
     for (const f of friends) {
       const R = visionOf(f);
@@ -964,8 +970,9 @@ function enemyVision() {
     }
     if (!seen) for (const rv of REVEALS) { if (Math.hypot(e.x - rv.x, e.z - rv.z) < rv.r) { seen = true; break; } }
     e.seen = seen;
+    // structures are never concealed: only enemy units and their bars hide
+    if (e.tower) { if (e.obj) e.obj.visible = true; if (e.ghost) e.ghost.visible = false; continue; }
     if (e.obj) e.obj.visible = seen;
-    if (e.tower && e.ghost) e.ghost.visible = on && !seen;
     if (!seen && e.bar) dropBar(e);
   }
 }

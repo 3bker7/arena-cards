@@ -129,10 +129,10 @@ export async function loadEnv(scene, renderer) {
       for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) g.drawImage(diff.image, i * t, j * t, t, t);
     } else { g.fillStyle = '#7a7a52'; g.fillRect(0, 0, S, S); }
     const grad = g.createRadialGradient(S / 2, S / 2, S * .06, S / 2, S / 2, S * .46);
-    grad.addColorStop(0, 'rgba(146,164,96,.92)');
-    grad.addColorStop(.45, 'rgba(120,146,84,.88)');
-    grad.addColorStop(.75, 'rgba(74,96,56,.92)');
-    grad.addColorStop(1, 'rgba(40,52,32,.97)');
+    grad.addColorStop(0, 'rgba(132,162,84,.92)');
+    grad.addColorStop(.45, 'rgba(104,140,70,.88)');
+    grad.addColorStop(.75, 'rgba(60,92,50,.92)');
+    grad.addColorStop(1, 'rgba(32,48,30,.97)');
     g.globalCompositeOperation = 'multiply';
     g.fillStyle = grad; g.fillRect(0, 0, S, S);
     g.globalCompositeOperation = 'source-over';
@@ -144,7 +144,7 @@ export async function loadEnv(scene, renderer) {
     };
     for (let i = 0; i < 180; i++) {
       const a = rnd() * 6.283, rad = (22 + rnd() * 26) * (rnd() < .5 ? .78 : 1.12);
-      blob(Math.cos(a) * rad * .72, Math.sin(a) * rad * 1.5, rr(4, 11), rr(5, 14), 'rgba(74,86,52,ALPHA)');
+      blob(Math.cos(a) * rad * .72, Math.sin(a) * rad * 1.5, rr(4, 11), rr(5, 14), 'rgba(62,84,46,ALPHA)');
     }
     for (let i = 0; i < 42; i++) {
       const a = rnd() * 6.283, rad = rnd() * 20;
@@ -467,7 +467,10 @@ export async function loadEnv(scene, renderer) {
     pine(x, z, rr(.7, 1.3), clearDist(x, z) > 1);
   }
 
-  bakeAll();
+  // the trees were generated into matrices but never instanced: without these two calls the
+  // whole forest is built and thrown away, which is why the field looked bare
+  instanced(null, pineMats, true);
+  instanced(null, pineMatsFar, false);
   return { ground, count: MODELS.length };
 }
 
