@@ -1164,15 +1164,19 @@ function enemyVision() {
 
 // ---------- adaptive quality: watches real frame time and steps the renderer down, never gameplay or the camera
 const QL = [
-  // step-down order: shadows first, then resolution, then the smoke, then prop detail.
-  // the forest is the look of the game, so it thins only at the very end and never below
-  // a stand that still reads as forest.
+  // step-down order (batch 1, by real phone cost): the smoke first — it is full-screen
+  // overlapping translucency, so on a phone GPU it is fill rate, the most expensive thing
+  // in the scene — then resolution, then the shadow map, then resolution again, then
+  // shadows off, and only at the very end the scenery, because the forest is the look of
+  // the game and it never thins below a stand that still reads as forest.
+  // smoke is a keep factor for fog.setDetail: <1 also rebuilds the vision mask less
+  // often and at half resolution.
   { dpr: 1.5,  shadow: Q.has('lowshadow') ? 1024 : 2048, shadows: true,  tree: 1, cover: 1, smoke: 1, budget: 900000, label: 'full' },
-  { dpr: 1.25, shadow: Q.has('lowshadow') ? 1024 : 2048, shadows: true,  tree: 1, cover: 1, smoke: 1, label: 'pixel 1.25' },
-  { dpr: 1.25, shadow: 1024, shadows: true,  tree: 1, cover: 1, smoke: 1, label: 'shadow 1k' },
-  { dpr: 1.25, shadow: 1024, shadows: false, tree: 1, cover: 1, smoke: 1, label: 'shadow off' },
-  { dpr: 1,    shadow: 1024, shadows: false, tree: .85, cover: .8, smoke: 1, budget: 520000, label: 'pixel 1.0' },
-  { dpr: 1,    shadow: 1024, shadows: false, tree: 1, cover: 1, smoke: .5, label: 'smoke half' },
+  { dpr: 1.5,  shadow: Q.has('lowshadow') ? 1024 : 2048, shadows: true,  tree: 1, cover: 1, smoke: .6, label: 'smoke 60%' },
+  { dpr: 1.25, shadow: Q.has('lowshadow') ? 1024 : 2048, shadows: true,  tree: 1, cover: 1, smoke: .6, label: 'pixel 1.25' },
+  { dpr: 1.25, shadow: 1024, shadows: true,  tree: 1, cover: 1, smoke: .6, label: 'shadow 1k' },
+  { dpr: 1,    shadow: 1024, shadows: true,  tree: 1, cover: 1, smoke: .6, label: 'pixel 1.0' },
+  { dpr: 1,    shadow: 1024, shadows: false, tree: 1, cover: 1, smoke: .6, label: 'shadow off' },
   { dpr: 1,    shadow: 1024, shadows: false, tree: 1, cover: .7, smoke: .5, label: 'props 70%', budget: 1.7e5 },
   { dpr: 1,    shadow: 1024, shadows: false, tree: .9, cover: .5, smoke: .5, label: 'props 45%', budget: 1.0e5 },
 ];
@@ -1200,7 +1204,11 @@ if (fpsBoxEl) {
 }
 // ?q=N pins the renderer quality, so a capture or a bug report is taken at a known level
 const QLOCK = Q.has('q') ? Math.max(0, Math.min(QL.length - 1, +Q.get('q') || 0)) : -1;
-let qLevel = 0, qApplied = false;
+// the last stable quality level of a previous session: a phone that ended a match
+// thinned down starts the next one there, instead of boiling at full quality until
+// the ladder notices. ?q=N still wins over the saved level and is never saved itself.
+const QSAVED = (() => { try { const v = parseInt(localStorage.getItem('arena.q'), 10); return Number.isFinite(v) ? Math.max(0, Math.min(QL.length - 1, v)) : 0; } catch (e) { return 0; } })();
+let qLevel = QLOCK >= 0 ? QLOCK : QSAVED, qApplied = false;
 const qBad = new Set();
 let qUpTo = -1, qUpAt = -99, lastFps = 0;
 function applyQuality(i) {
@@ -1210,6 +1218,7 @@ function applyQuality(i) {
   const changed = i !== qLevel || !qApplied;
   qLevel = i; qApplied = true;
   if (changed) {
+    if (QLOCK < 0) { try { localStorage.setItem('arena.q', String(qLevel)); } catch (e) {} }   // last write wins: the level the ladder settles on is the one saved
     renderer.setPixelRatio(Math.min(devicePixelRatio || 1, q.dpr));
     renderer.setSize(innerWidth, innerHeight);
     if (renderer.shadowMap.enabled !== q.shadows) {
@@ -1236,10 +1245,15 @@ function qualityJudge(fps) {
   lastFps = fps;
   if (fps < 42 && qLevel < QL.length - 1) {
     if (qUpTo === qLevel && performance.now() / 1000 - qUpAt < 12) qBad.add(qLevel);   // that step up did not hold
-    applyQuality(qLevel + 1); perfWin.cool = 2; perfWin.good = 0; return 1;
+    // collapse mode: below 20 fps the device is not "a bit slow", it is drowning — one
+    // step per window would take seconds to reach a survivable level, so drop two.
+    const drop = fps < 20 ? 2 : 1;
+    applyQuality(qLevel + drop); perfWin.cool = 2; perfWin.good = 0; return drop;
   }
-  if (fps > 56 && qLevel > 0 && !qBad.has(qLevel - 1)) {
-    if (++perfWin.good >= 4) { perfWin.good = 0; qUpTo = qLevel - 1; qUpAt = performance.now() / 1000; applyQuality(qLevel - 1); perfWin.cool = 4; return -1; }
+  if (fps > 57 && qLevel > 0 && !qBad.has(qLevel - 1)) {
+    // step back up only on ~8 s of sustained headroom: 13 consecutive good windows at
+    // the 0.6 s judge cadence. anything shorter oscillates on the first busy fight.
+    if (++perfWin.good >= 13) { perfWin.good = 0; qUpTo = qLevel - 1; qUpAt = performance.now() / 1000; applyQuality(qLevel - 1); perfWin.cool = 4; return -1; }
     return 0;
   }
   perfWin.good = 0;
@@ -1251,7 +1265,7 @@ function qualityTick(dt0) {
   if (QLOCK >= 0) return;
   if (dt0 > 3) return;                        // a tab switch or a load stall is not a frame cost
   perfWin.n++; perfWin.t += dt0;
-  if (perfWin.t < 1.2) return;
+  if (perfWin.t < .6) return;                 // judge every 0.6 s (was 1.2 s): a collapsing phone is rescued in half the time
   const fps = perfWin.n / perfWin.t;
   perfWin.n = 0; perfWin.t = 0;
   if (perfWin.warm > 0) { perfWin.warm--; return; }
@@ -1259,7 +1273,7 @@ function qualityTick(dt0) {
   qualityJudge(fps);
 }
 envReady.then(() => { setTreeDensity(QL[qLevel].tree); setSceneryDensity(QL[qLevel].cover); setPropBudget(QL[qLevel].budget || 1e9); });
-if (QLOCK >= 0) applyQuality(QLOCK);
+applyQuality(qLevel);   // the pinned ?q=N level, or the saved stable level, or full on a first session
 (() => {
   const b = document.getElementById('dmgToggle');
   if (!b) return;

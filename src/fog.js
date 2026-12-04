@@ -24,7 +24,10 @@ export function createFog(scene, W, L) {
     t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter;
     t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.anisotropy = 4; return t;
   })();
-  const PN = 230;
+  // batch 1: 230 -> 120 puffs, each ~35% larger (see the scale below), so the bank
+  // covers the same ground with roughly half the blended billboards. the look and the
+  // vision logic are unchanged; only the fill rate the phone pays for them drops.
+  const PN = 120;
   const quad = new THREE.PlaneGeometry(1, 1);
   const pSeeds = new Float32Array(PN * 4), pTiles = new Float32Array(PN), pAlphas = new Float32Array(PN);
   quad.setAttribute('aSeed', new THREE.InstancedBufferAttribute(pSeeds, 4));
@@ -41,17 +44,23 @@ export function createFog(scene, W, L) {
         vec3 ip = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
         float sc = length(instanceMatrix[0].xyz);
         float T = uTime; float ph = aSeed.w * 6.2831;
-        // three drift scales under each other: a slow bank-wide travel (300 s and 385 s), a
-        // medium roll (88 s and 118 s), a small churn (537 s in y). the fast detail lives in
-        // the sheet shader, not here.
+        // drift, re-tuned in batch 1 to move like ground fog instead of sliding scenery:
+        // under the per-puff travel there is now a very slow bank-wide swell (75 s in x,
+        // 90 s in z) driven by WORLD position, not by the per-instance seed, so the whole
+        // bank leans, settles and breathes as one body of air. the medium churn terms
+        // (88 s and 118 s) are cut ~30% (0.85 -> 0.60, 0.75 -> 0.53), and so are the
+        // swell/thin cycles below (grow 0.22 -> 0.15, fade 0.38 -> 0.27): what is left
+        // is the slow travel (300 s and 385 s) plus the swell — fog, not a conveyor.
+        float swell = sin(T * 0.0838 + ip.x * 0.045 + ip.z * 0.028);
+        float swellZ = cos(T * 0.0698 + ip.z * 0.038 - ip.x * 0.021);
         vec3 drift;
-        drift.x = sin(T * 0.0209 + aSeed.x * 6.2831) * 3.6 + sin(T * 0.0713 + aSeed.y * 6.2831) * 0.85;
-        drift.z = cos(T * 0.0163 + aSeed.y * 6.2831) * 2.8 + sin(T * 0.0531 + aSeed.z * 6.2831) * 0.75;
-        drift.y = sin(T * 0.0117 + aSeed.z * 6.2831) * 0.8;
-        // each billow swells and thins on its own long cycle (34 s and 47 s), so the bank
-        // breathes and dissolves instead of sliding as one picture
-        float grow = 1.0 + 0.22 * sin(T * 0.1849 + ph) + 0.10 * sin(T * 0.0713 + ph * 1.7);
-        float fade = 0.62 + 0.38 * sin(T * 0.1337 + ph * 0.63 + 1.1);
+        drift.x = sin(T * 0.0209 + aSeed.x * 6.2831) * 3.6 + sin(T * 0.0713 + aSeed.y * 6.2831) * 0.60 + swell * 1.3;
+        drift.z = cos(T * 0.0163 + aSeed.y * 6.2831) * 2.8 + sin(T * 0.0531 + aSeed.z * 6.2831) * 0.53 + swellZ * 1.0;
+        drift.y = sin(T * 0.0117 + aSeed.z * 6.2831) * 0.8 + swell * 0.25;
+        // each billow still swells and thins on its own cycle (34 s and 47 s), gentler
+        // than before, and the bank-wide swell breathes through size and density too
+        float grow = 1.0 + 0.15 * sin(T * 0.1849 + ph) + 0.10 * sin(T * 0.0713 + ph * 1.7) + 0.07 * swell;
+        float fade = 0.68 + 0.27 * sin(T * 0.1337 + ph * 0.63 + 1.1) + 0.05 * swell;
         vec4 mv = modelViewMatrix * vec4(ip + drift, 1.0);
         mv.xy += position.xy * sc * grow;
         // four rotations and a mirror per instance, so nine puff tiles read as seventy two
@@ -96,13 +105,17 @@ export function createFog(scene, W, L) {
         : 22.5 + 5.2 * Math.sin(x * 0.31 - 2.4) + 3.6 * Math.sin(x * 0.55 + 1.9) + 1.4 * Math.sin(x * 1.21 + 0.5);
       const z = side ? -(edge - Math.pow(u, 0.50) * 54) : (edge - Math.pow(u, 0.50) * 54);
       const y = 0.8 + Math.random() * 5.5;
-      const sc = 6 + Math.random() * 8.5 + Math.max(0, -z) * 0.14;
+      // ~35% larger than the old 230-puff bank: area per puff x1.82 at 120/230 of the
+      // count holds total coverage at ~0.95x, so the bank reads the same size
+      const sc = (6 + Math.random() * 8.5 + Math.max(0, -z) * 0.14) * 1.35;
       m4.compose(v3.set(x, y, z), q0, s3.set(sc, sc, sc));
       // deliberate windows: the bank thins in columns so crowns break through and the far
       // treeline reads as forest receding into smoke instead of a wall, and it thins upward
       const win = 0.5 + 0.5 * Math.sin(x * 0.19 + (side ? 2.1 : 0.4)) * Math.sin(z * 0.115 - (side ? 0.9 : 2.6));
       const heightFade = 1 - 0.38 * Math.min(1, y / 6.0);
-      puffs.push({ x, z, y, side, base: (0.52 + Math.random() * 0.36) * (0.50 + 0.85 * win) * heightFade, m: m4.clone() });
+      // base alpha up 12%: fewer, larger puffs overlap less, so each one carries a
+      // little more density to keep the bank's total opacity where it was
+      puffs.push({ x, z, y, side, base: (0.52 + Math.random() * 0.36) * 1.12 * (0.50 + 0.85 * win) * heightFade, m: m4.clone() });
       pSeeds[i * 4] = Math.random(); pSeeds[i * 4 + 1] = Math.random(); pSeeds[i * 4 + 2] = Math.random();
       pTiles[i] = Math.floor(Math.random() * 9);
     }
@@ -117,7 +130,7 @@ export function createFog(scene, W, L) {
   // a plume standing around each enemy tower: dense low, thin high. the stone reads faint and
   // half dissolved through it while the crown of the king still breaks the top of the bank.
   // it is smoke in front of the tower, not a silhouette drawn over it, so the depth stays real.
-  const PL_PER = 24, PL_MAX = 3, PL_N = PL_PER * PL_MAX;
+  const PL_PER = 14, PL_MAX = 3, PL_N = PL_PER * PL_MAX;   // batch 1: 24 -> 14 per tower (72 -> 42 total), each ~30% larger below so a tower stays as veiled as before
   const plumeQuad = new THREE.PlaneGeometry(1, 1);
   const plSeeds = new Float32Array(PL_N * 4), plTiles = new Float32Array(PL_N), plAlpha = new Float32Array(PL_N);
   plumeQuad.setAttribute('aSeed', new THREE.InstancedBufferAttribute(plSeeds, 4));
@@ -130,7 +143,7 @@ export function createFog(scene, W, L) {
     // the quads stand on the camera side of the tower, not inside its footprint, so the depth
     // test keeps them and they genuinely sit between the camera and the stone
     plumes.push({ dx: (Math.random() - 0.5) * 9.5, dz: 1.4 + Math.random() * 7.0,
-      y: 0.5 + Math.pow(Math.random(), 0.9) * 6.1, sc: 4.0 + Math.random() * 4.4,
+      y: 0.5 + Math.pow(Math.random(), 0.9) * 6.1, sc: (4.0 + Math.random() * 4.4) * 1.3,
       base: 0.78 + Math.random() * 0.22 });
     for (let j = 0; j < 4; j++) plSeeds[k * 4 + j] = Math.random();
     plTiles[k] = Math.floor(Math.random() * 9);
@@ -249,10 +262,12 @@ export function createFog(scene, W, L) {
     plane, tex, smokeMat: smokeMats[0], smokeMats,
     setDetail(k) {
       detail = k >= 1 ? 1 : .5;
-      // a low quality step now thins the smoke as well. the smoke is full-screen overlapping
-      // translucent puffs, so on a phone it is fill rate, not triangles: fewer billboards is
-      // the cheapest frame time in the whole scene. the sheets stay, the plume shrinks, and
-      // the veil is rebuilt less often at half resolution.
+      // the quality ladder's FIRST step down already lands here (smoke keep 0.6, batch 1):
+      // the smoke is full-screen overlapping translucent puffs, so on a phone it is fill
+      // rate, not triangles — thinning it is the cheapest frame time in the whole scene,
+      // which is why it is step one and not step five any more. below full keep, the
+      // billboard counts drop, the sheets stay, and the veil mask is rebuilt less often
+      // (240 ms instead of 100 ms) and at half resolution.
       maskEvery = detail >= 1 ? 100 : 240;
       const keep = Math.max(.45, Math.min(1, k));
       puffMesh.count = Math.max(1, Math.round(PN * keep));
