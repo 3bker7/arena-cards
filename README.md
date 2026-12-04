@@ -6,6 +6,7 @@ Every character, name and design here is original.
 ## Run it
 
 ```
+python3 fetch-assets.py   # CC0 models and textures, not in the repo (see ASSETS.txt)
 npm install
 npm run dev        # dev server
 npm run build -- --base ./   # static build in dist/

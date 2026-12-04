@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CARDS, DECK, PORTRAITS, buildUnit, buildTower, loadModels, makePortraits } from './units.js';
 import { FX, ring, updateRings } from './fx.js';
 import { loadEnv } from './env.js';
+import { createFog, BRUSH } from './fog.js';
 
 const Q = new URLSearchParams(location.search);
 const W = 23, L = 18, ZONE = 2.5, DUR = 180;
@@ -51,9 +52,9 @@ function fitCamera() {
 scene.add(new THREE.HemisphereLight(0xd8e6ff, 0x6a5f48, 1.75));
 const sun = new THREE.DirectionalLight(0xfff2e2, 2.5);
 sun.position.set(16, 30, 14); sun.castShadow = true;
-sun.shadow.mapSize.set(1024, 1024);
+sun.shadow.mapSize.set(2048, 2048);
 const sc0 = sun.shadow.camera;
-sc0.left = -34; sc0.right = 34; sc0.top = 30; sc0.bottom = -30; sc0.near = 1; sc0.far = 90;
+sc0.left = -48; sc0.right = 48; sc0.top = 44; sc0.bottom = -44; sc0.near = 1; sc0.far = 120;
 sun.shadow.bias = -.0008;
 scene.add(sun);
 
@@ -62,6 +63,41 @@ const envReady = loadEnv(scene, renderer).catch(e => console.warn('env', e));
 const modelsReady = loadModels(BASE).catch(e => console.warn('models', e));
 
 FX.init(scene);
+const fog = createFog(scene, W, L);
+const FLAMES = [], FLAME_R = 6, FLAME_BURN = 90, FLAME_CHARGE = 60;
+let flameReady = 1, flameT = 0, flameArmed = false, fogTick = 0;
+
+function placeFlame(x, z) {
+  const grp = new THREE.Group(); grp.position.set(x, 0, z);
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(.05, .09, 1.0, 8), new THREE.MeshStandardMaterial({ color: 0x3a2614, roughness: 1 }));
+  post.position.y = .5; post.castShadow = true; grp.add(post);
+  const bowl = new THREE.Mesh(new THREE.CylinderGeometry(.22, .1, .18, 12), new THREE.MeshStandardMaterial({ color: 0x2a2a2c, metalness: .8, roughness: .5 }));
+  bowl.position.y = 1.02; grp.add(bowl);
+  const light = new THREE.PointLight(0xff9a3a, 6, 12, 1.4); light.position.y = 1.4; grp.add(light);
+  const rim = new THREE.Mesh(new THREE.RingGeometry(FLAME_R - .12, FLAME_R, 64), new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: .55, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+  rim.rotation.x = -Math.PI / 2; rim.position.y = .09; grp.add(rim);
+  const fireM = (c, o) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: o, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  const fire = new THREE.Group(); fire.position.y = 1.12;
+  const outer = new THREE.Mesh(new THREE.ConeGeometry(.52, 1.55, 12, 1, true), fireM(0xff6a18, .8)); outer.position.y = .78;
+  const inner = new THREE.Mesh(new THREE.ConeGeometry(.29, .98, 12, 1, true), fireM(0xffe6a0, .95)); inner.position.y = .5;
+  const glow = new THREE.Mesh(new THREE.SphereGeometry(.66, 14, 10), fireM(0xff8a2a, .2)); glow.position.y = .55;
+  fire.add(outer, inner, glow); grp.add(fire);
+  scene.add(grp);
+  FLAMES.push({ x, z, t: FLAME_BURN, grp, light, rim, fire, seed: Math.random() * 9 });
+  ring(scene, x, z, 0xffa040, 2.2, .5);
+  fogTick = 1;
+}
+function updateFlames(dt) {
+  for (let i = FLAMES.length - 1; i >= 0; i--) {
+    const f = FLAMES[i]; f.t -= dt;
+    f.light.intensity = 3 + Math.sin(time * 17 + i) * .6 + Math.random() * .3;
+    const k = 1 + Math.sin(time * 13 + f.seed) * .09 + Math.sin(time * 31 + f.seed * 2) * .05;
+    f.fire.scale.set(1 / k, k, 1 / k); f.fire.rotation.y += dt * 2.4;
+    f.rim.material.opacity = .4 + Math.sin(time * 5 + f.seed) * .12;
+    if (f.t <= 0) { scene.remove(f.grp); FLAMES.splice(i, 1); fogTick = 1; }
+  }
+  if (!over) { flameT -= dt; if (flameT <= 0 && flameReady < 1) flameReady = 1; }
+}
 
 // ---------- entities
 const ents = [];
@@ -106,6 +142,7 @@ function die(e, src) {
     crowns[other] += e.king ? 3 : 1;
     FX.burst(e.x, 2.5, e.z, 0xffc46a, 26, 9, 1.0, 1.5);
     ring(scene, e.x, e.z, 0xffa040, 5, .7);
+    if (!e.king && e.team === 1) placeFlame(e.x, e.z);
     if (e.king) end(other);
   } else {
     FX.burst(e.x, .9, e.z, 0xcccccc, 10, 4, .55, .9);
@@ -120,6 +157,7 @@ function nearestFoe(e, maxD, buildingsOnly) {
     if (o.dead || o.team === e.team) continue;
     if (buildingsOnly && !o.tower) continue;
     if (kingLocked(o)) continue;
+    if (o.hid) continue;
     if (o.C && o.C.flying && e.C && !e.C.ranged) continue;
     const d = dist(e, o) - (o.r || 0);
     if (d < bd) { bd = d; best = o; }
@@ -138,6 +176,7 @@ function laneTower(e) {
 
 function attack(e, tgt) {
   const C = e.C;
+  e.revealT = 1.1;
   e.cd = C.cd; e.atkT = .18;
   let dmg = C.dmg;
   if (C.charge && e.moved > 5) dmg *= 1.6;
@@ -149,6 +188,34 @@ function attack(e, tgt) {
   if (C.chain) { let n = 0; for (const o of ents) { if (n >= 2 || o.dead || o.team === e.team || o === tgt) continue; if (dist(o, tgt) < 4) { damage(o, dmg * .55, e); n++; } } }
 }
 
+function inVision(x, z) {
+  for (const o of ents) {
+    if (o.dead || o.team !== 0) continue;
+    const r = o.tower ? 13 : 8;
+    if (Math.hypot(o.x - x, o.z - z) < r) return true;
+  }
+  for (const f of FLAMES) if (Math.hypot(f.x - x, f.z - z) < FLAME_R + .5) return true;
+  return false;
+}
+function updateHidden(e, dt) {
+  if (e.tower) return;
+  e.revealT = Math.max(0, (e.revealT || 0) - dt);
+  const inB = BRUSH.some(([bx, bz, br]) => Math.hypot(e.x - bx, e.z - bz) < br);
+  const foeNear = ents.some(o => !o.dead && !o.tower && o.team !== e.team && Math.hypot(o.x - e.x, o.z - e.z) < 3);
+  const lit = FLAMES.some(f => Math.hypot(f.x - e.x, f.z - e.z) < FLAME_R);
+  const towerLit = ents.some(t => t.tower && !t.dead && t.team !== e.team && Math.hypot(t.x - e.x, t.z - e.z) < FLAME_R);
+  e.inB = inB;
+  e.hid = inB && e.revealT <= 0 && !foeNear && !lit && !towerLit;
+  if (e.team === 1) e.obj.visible = !e.hid && inVision(e.x, e.z);
+  else {
+    if (inB && !e.camo) {
+      e.camo = new THREE.Mesh(new THREE.RingGeometry(.7, .95, 32), new THREE.MeshBasicMaterial({ color: 0x66ff88, transparent: true, opacity: .8, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+      e.camo.rotation.x = -Math.PI / 2; scene.add(e.camo);
+    }
+    if (e.camo) { e.camo.visible = inB; e.camo.position.set(e.x, .12, e.z); e.camo.scale.setScalar(1 + Math.sin(time * 5) * .08); }
+  }
+}
+
 function stepUnit(e, dt) {
   if (e.dead) return;
   if (e.spawn > 0) { e.spawn -= dt; const k = Math.max(0, Math.min(1, 1 - e.spawn / .35)); e.obj.scale.setScalar((e.C.scale || 1) * k); if (e.spawn <= 0) e.obj.scale.setScalar(e.C.scale || 1); return; }
@@ -156,6 +223,7 @@ function stepUnit(e, dt) {
   if (e.slow > 0) e.slow -= dt;
   e.cd -= dt; e.atkT = Math.max(0, e.atkT - dt);
   const C = e.C;
+  updateHidden(e, dt);
   if (C.heal) for (const o of ents) {
     if (o === e || o.dead || o.tower || o.team !== e.team || o.hp >= o.maxhp) continue;
     if (dist(o, e) < 3.6) { o.hp = Math.min(o.maxhp, o.hp + C.heal * dt); if (Math.random() < dt * 6) FX.spawn(o.x, 1.4, o.z, 0, 1.2, 0, 0x7dffb0, .6, .5); }
@@ -261,6 +329,15 @@ function step(dt) {
     stepUnit(e, dt);
   }
   aiStep(dt, 1);
+  updateFlames(dt);
+  fogTick -= dt;
+  if (fogTick <= 0) {
+    fogTick = .1;
+    const src = [];
+    for (const o of ents) { if (o.dead || o.team !== 0) continue; src.push({ x: o.x, z: o.z, r: o.tower ? 13 : 8 }); }
+    for (const f of FLAMES) src.push({ x: f.x, z: f.z, r: FLAME_R + .5 });
+    fog.update(src);
+  }
   FX.update(dt); updateRings(dt);
   if (time >= DUR) end(crowns[0] > crowns[1] ? 0 : crowns[1] > crowns[0] ? 1 : -1);
   updHUD();
@@ -289,25 +366,43 @@ function renderHand() {
     d.style.setProperty('--c', '#' + C.color.toString(16).padStart(6, '0'));
     d.dataset.i = i;
     d.innerHTML = `<div class="cost">${C.cost}</div><div class="ic">${PORTRAITS[k] ? `<img class="pt" src="${PORTRAITS[k]}" alt="">` : C.ic}</div><div class="nm">${C.name}</div>`;
-    d.addEventListener('pointerdown', ev => { ev.preventDefault(); selected = selected === i ? -1 : i; renderHand(); });
+    d.addEventListener('pointerdown', ev => { ev.preventDefault(); selected = selected === i ? -1 : i; flameArmed = false; renderHand(); });
     handEl.appendChild(d);
   });
+  const fc = document.createElement('div');
+  fc.className = 'card fc' + (flameArmed ? ' sel' : '') + (flameReady < 1 ? ' off' : '');
+  fc.style.setProperty('--c', '#ff7a1f');
+  fc.innerHTML = `<div class="cost">${flameReady >= 1 ? 0 : Math.ceil(flameT)}</div><div class="ic">🔥</div><div class="nm">شعلة</div>`;
+  fc.addEventListener('pointerdown', ev => { ev.preventDefault(); if (flameReady < 1) return; flameArmed = !flameArmed; selected = -1; renderHand(); });
+  handEl.appendChild(fc);
 }
 function updHUD() {
   document.getElementById('timer').textContent = `${Math.floor(Math.max(0, DUR - time) / 60)}:${String(Math.max(0, Math.floor(DUR - time) % 60)).padStart(2, '0')}`;
   document.getElementById('score').innerHTML = `<span class="me">${crowns[0]}</span><span style="opacity:.5">-</span><span class="foe">${crowns[1]}</span>`;
   document.getElementById('mana').style.width = (mana[0] / 10 * 100) + '%';
   [...handEl.children].forEach((el, i) => { const C = CARDS[hand[i]]; if (C) el.classList.toggle('off', mana[0] < C.cost); });
+  const fcEl = handEl.querySelector('.fc');
+  if (fcEl) {
+    const ready = flameReady >= 1;
+    fcEl.classList.toggle('off', !ready);
+    fcEl.classList.toggle('sel', flameArmed);
+    const cost = fcEl.querySelector('.cost'); if (cost) cost.textContent = ready ? '0' : String(Math.ceil(flameT));
+  }
 }
 
 // ---------- input
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit = new THREE.Vector3();
 renderer.domElement.addEventListener('pointerdown', ev => {
-  if (selected < 0 || over) return;
+  if (over) return;
   ndc.x = (ev.clientX / innerWidth) * 2 - 1;
   ndc.y = -(ev.clientY / innerHeight) * 2 + 1;
   ray.setFromCamera(ndc, camera);
   if (!ray.ray.intersectPlane(plane, hit)) return;
+  if (flameArmed && flameReady >= 1) {
+    placeFlame(Math.max(-W, Math.min(W, hit.x)), Math.max(-L, Math.min(L, hit.z)));
+    flameReady = 0; flameT = FLAME_CHARGE; flameArmed = false; renderHand(); return;
+  }
+  if (selected < 0) return;
   const k = hand[selected];
   if (play(k, 0, hit.x, hit.z)) {
     deck.push(k); hand[selected] = deck.shift(); selected = -1; renderHand();
@@ -334,6 +429,7 @@ Promise.all([envReady, modelsReady]).finally(() => {
 window.__game = { ents, mana, state: () => ({ over, crowns, t: time, winner }) };
 window.__dbg = {
   get ents() { return ents; }, get mana() { return mana; }, get hand() { return hand; }, get time() { return time; }, get over() { return over; },
+  get flames() { return FLAMES; }, get flameReady() { return flameReady; }, placeFlame(x, z) { placeFlame(x, z); flameReady = 0; flameT = FLAME_CHARGE; },
   advance(n) { for (let i = 0; i < n; i++) { if (over) break; step(1 / 30); } },
   spawn(t, tm, x, z) { const u = spawnUnit(t, tm, x, z, 0); u.spawn = .001; return u; },
   damage(e, a) { damage(e, a, null); },
