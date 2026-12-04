@@ -504,13 +504,14 @@ let LEVEL = +(Q.get('level') || (() => { try { return localStorage.getItem('aren
 if (![1, 2, 3].includes(LEVEL)) LEVEL = 1;
 const LV = { 1: { think: 1.7, phase: -1, spells: false, cap: -1, mana: .85 }, 2: { think: 1.0, phase: 0, spells: true, cap: 0, mana: 1.0 }, 3: { think: .6, phase: 1, spells: true, cap: 1, mana: 1.12 } };
 function setLevel(n) { LEVEL = n; try { localStorage.setItem('arena.level', String(n)); } catch (e) { /* private mode */ } }
-let aiT = 6;
+let aiT = 6; const aiLane = [0, 0];
 function aiStep(dt, team = 1) {
   if (over || NOAI) return;
   aiT -= dt; if (aiT > 0) return;
   const dir = team === 0 ? 1 : -1;               // own side of the field
   const lv = LV[LEVEL];
-  const ph = Math.max(0, Math.min(2, (time < 60 ? 0 : time < 120 ? 1 : 2) + lv.phase)); // difficulty phase, shifted by level
+  const fin = time >= DUR - 60 && !Q.has('nopush');   // final minute: every bot spends its double mana and attacks
+  const ph = Math.max(fin ? (LEVEL === 1 ? 1 : 2) : 0, Math.min(2, (time < 60 ? 0 : time < 120 ? 1 : 2) + lv.phase)); // difficulty phase, shifted by level
   const M = mana[team];
   const pool = Object.keys(CARDS).filter(k => CARDS[k].cost <= M);
   if (!pool.length) { aiT = .4; return; }
@@ -521,7 +522,7 @@ function aiStep(dt, team = 1) {
   // threats: enemy units that crossed onto my half
   const threats = ents.filter(e => !e.dead && e.team !== team && !e.tower && e.z * dir > 0);
   const clampZ = z => team === 1 ? Math.max(-(L - .6), Math.min(-3, z)) : Math.min(L - .6, Math.max(3, z));
-  const clampX = x => Math.max(-19, Math.min(19, x));
+  const clampX = x => Math.max(-CAPX, Math.min(CAPX, x));
 
   // 1. spell a cluster of three or more
   if (spells.length && ph >= 1 && lv.spells) {
@@ -551,17 +552,19 @@ function aiStep(dt, team = 1) {
 
   // 3. push: reinforce the lane that already has my units, else the weaker lane
   if (units.length) {
-    const cap = (ph === 0 ? 2 : ph === 1 ? 4 : 6) + lv.cap;
+    const cap = (ph === 0 ? 2 : ph === 1 ? 4 : 6) + lv.cap + (fin ? (LEVEL === 1 ? 2 : 5) : 0);
     if (mine.length >= cap) { aiT = .8; return; }
-    if (M < 5 && Math.random() < .5) { aiT = .7; return; }
+    if (!fin && M < 5 && Math.random() < .5) { aiT = .7; return; }
     let lane = 0;
     if (mine.length) lane = mine.reduce((a, o) => a + o.x, 0) / mine.length > 0 ? 1 : -1;
     else lane = Math.random() < .5 ? -1 : 1;
-    const C = units[Math.floor(Math.random() * units.length)];
+    if (fin && time < DUR - 52) aiLane[team] = lane;
+    if (fin && aiLane[team]) lane = aiLane[team];
+    const C = fin ? units.slice().sort((a, b) => CARDS[b].cost - CARDS[a].cost)[0] : units[Math.floor(Math.random() * units.length)];   // final minute: the heaviest affordable card, one lane
     const x = clampX(lane * (15 + Math.random() * 3));
-    const z = clampZ(dir * (CAPZ * .92 + Math.random() * 3));
+    const z = clampZ(dir * (fin ? ZONE + 1 + Math.random() * 3 : CAPZ * .92 + Math.random() * 3));   // final minute: drop at the river so troops arrive before time runs out
     play(C, team, x, z);
-    aiT = (ph === 0 ? 6.4 + Math.random() * 2.6 : ph === 1 ? 3.4 + Math.random() * 1.8 : 1.8 + Math.random() * 1.2) * lv.think;
+    aiT = fin ? (1.2 + Math.random() * .9) * (LEVEL === 1 ? 1.5 : LEVEL === 2 ? 1.0 : .8) : (ph === 0 ? 6.4 + Math.random() * 2.6 : ph === 1 ? 3.4 + Math.random() * 1.8 : 1.8 + Math.random() * 1.2) * lv.think;
     return;
   }
   aiT = .6;
