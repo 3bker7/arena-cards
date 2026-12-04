@@ -40,6 +40,9 @@ const DET = {};
     DET[n] = t;
   }
 }
+// generated face: mapped as a curved patch on the front of the head sphere rather than wrapped
+// round the whole sphere, so the eyes and mouth land where the head geometry expects them
+const FACE_TEX = (() => { const t = new THREE.TextureLoader().load(assetURL('tex/face_warrior.jpg')); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t; })();
 const DET_OF = {
   knight: 'plate', bulwark: 'plate', lancer: 'cloth', giant: 'cloth', goblins: 'cloth',
   shadow: 'cloth', archers: 'leather', bomber: 'leather', reaper: 'scale',
@@ -208,9 +211,12 @@ function dressUnit(model, root, type) {
   const head = wp('Head'), RH = wp('RightHand'), LH = wp('LeftHand'), S2 = wp('Spine2'), hips = wp('Hips');
   model.traverse(o => { if (o.name && /visor/i.test(o.name)) o.visible = false; });
   if (head) {
-    attach('Head', new THREE.SphereGeometry(.135, 14, 10), KMAT.skin, V(head.x, head.y + .12, head.z + .01));
-    for (const s of [-1, 1]) attach('Head', new THREE.SphereGeometry(.022, 8, 6), KMAT.eye, V(head.x + s * .05, head.y + .145, head.z + .13));
-    attach('Head', new THREE.BoxGeometry(.075, .03, .02), KMAT.eye, V(head.x, head.y + .045, head.z + .12));
+    attach('Head', new THREE.SphereGeometry(.135, 16, 12), KMAT.skin, V(head.x, head.y + .12, head.z + .01));
+    // face patch: a slice of a slightly larger sphere across the front, textured 1:1 so the
+    // generated eyes and mouth sit at the height the head expects instead of smearing round it
+    const fmat = new THREE.MeshStandardMaterial({ map: FACE_TEX, roughness: .74, metalness: 0 });
+    const fp = new THREE.SphereGeometry(.139, 18, 18, Math.PI / 2 - .62, 1.24, .92, 1.30);
+    attach('Head', fp, fmat, V(head.x, head.y + .12, head.z + .01));
   }
   if (head && K.helm === 'great') {
     attach('Head', new THREE.CylinderGeometry(.155, .17, .3, 8), KMAT.steel, V(head.x, head.y + .13, head.z));
@@ -429,7 +435,7 @@ export function buildUnit(type, team) {
   if (type === 'thunderbird') { kit(new THREE.ConeGeometry(.5, 1.2, 4), MET(0x7fb6ff, 0x224488, .5), 0, 1.3, 0, Math.PI / 2, 0, 0); body.position.y = 1.6; }
 
   let gm = 1;
-  const UNIT_BOOST = 2.15;
+  const UNIT_BOOST = +(new URLSearchParams(location.search).get('ub') || 3.6);   // measured against the camera fit, see ?ub=
   const CASTERS_ON = new URLSearchParams(location.search).has('casters');   // off by default: blocky toy style clashes with the soldier body, needs a style decision
   const SOLDIER = ['knight', 'lancer', 'bulwark', 'giant', 'reaper', 'bomber', 'goblins', 'shadow', 'archers'].concat(CASTERS_ON ? [] : ['mender', 'wizard', 'frost']);
   // casters use their own CC0 rigs (Vuena blocky pack, one shared skeleton): wizard, frost witch (princess), mender (hero)

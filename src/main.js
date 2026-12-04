@@ -88,6 +88,8 @@ function fitCheck() {
 }
 function fitCamera() {
   fitCameraOnce();
+  const zf = +(Q.get('zoom') || 1);   // pull the fitted camera in; the tower fit sets the ceiling
+  if (zf !== 1) { camera.position.multiplyScalar(zf); camera.lookAt(0, 0, CAM_TARGET.z); camera.updateMatrixWorld(); }
   { const dd = camera.position.length(); scene.fog.near = dd + 60; scene.fog.far = dd + 260; }
 }
 function fitCameraOnce() {
