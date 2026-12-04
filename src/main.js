@@ -700,7 +700,7 @@ Promise.all([envReady, modelsReady]).finally(() => {
   requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => { window.__ready = true; }, 300)));
 });
 
-window.__scene = scene;
+window.__scene = scene; window.__portraits = PORTRAITS;
 window.__info = renderer.info;
 window.__game = { ents, mana, state: () => ({ over, crowns, t: time, winner }) };
 window.__dbg = {

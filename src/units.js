@@ -63,7 +63,7 @@ function buildSpellArt(type) {
     const shape = new THREE.Shape(); pts.forEach(([x, y], i) => i ? shape.lineTo(x, y) : shape.moveTo(x, y)); shape.closePath();
     const geo = new THREE.ExtrudeGeometry(shape, { depth: .28, bevelEnabled: true, bevelSize: .06, bevelThickness: .06, bevelSegments: 2 }); geo.translate(0, 0, -.14);
     g.add(new THREE.Mesh(geo, B(0xffe14a)));
-    const glow = new THREE.Mesh(geo.clone(), B(0x6fd0ff, { transparent: true, opacity: .45 })); glow.scale.set(1.22, 1.12, 1.6); g.add(glow);
+    const glow = new THREE.Mesh(geo.clone(), B(0x6fd0ff, { transparent: true, opacity: .45 })); glow.scale.set(1.22, 1.12, 1.2); glow.position.z = -.35; g.add(glow);
     const ring = new THREE.Mesh(new THREE.TorusGeometry(1.35, .045, 8, 40), B(0xbfeaff, { transparent: true, opacity: .8 })); g.add(ring);
     for (let i = 0; i < 7; i++) { const a = i * .9 + .3; const s = new THREE.Mesh(new THREE.OctahedronGeometry(.07 + (i % 3) * .03), B(0xfff6b0)); s.position.set(Math.cos(a) * 1.25, Math.sin(a) * 1.25, .1); g.add(s); }
   }
@@ -87,8 +87,9 @@ export function makePortraits(types) {
       if (!isSpell) u.traverse(o => { if (o.isMesh && (o.geometry.type === 'RingGeometry' || o.geometry.type === 'CircleGeometry')) o.visible = false; });
       if (!isSpell) u.traverse(o => { if (o.isMesh && o.material && o.material.emissive) { o.material = o.material.clone(); o.material.emissive = o.material.color.clone().multiplyScalar(.7); o.material.emissiveIntensity = 1; } });
       u.rotation.y = isSpell ? 0 : -.45;
-      const bb = new THREE.Box3().setFromObject(u), c = bb.getCenter(new THREE.Vector3()), sz = bb.getSize(new THREE.Vector3());
-      const k = 2.75 / Math.max(sz.x, sz.y, sz.z);
+      u.updateMatrixWorld(true);
+      const bb = new THREE.Box3().setFromObject(u, true), c = bb.getCenter(new THREE.Vector3()), sz = bb.getSize(new THREE.Vector3());
+      const k = (isSpell ? 1.75 : 2.0) / Math.max(sz.x, sz.y, sz.z);
       const holder = new THREE.Group(); holder.add(u); u.position.sub(c); holder.scale.setScalar(k); sc.add(holder);
       cam.position.set(0, .2, 4.0); cam.lookAt(0, 0, 0); cam.updateProjectionMatrix();
       r.render(sc, cam); PORTRAITS[t] = r.domElement.toDataURL('image/png');
