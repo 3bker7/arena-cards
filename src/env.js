@@ -9,7 +9,8 @@ let seed = 20261204;
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 const rr = (a, b) => a + rnd() * (b - a);
 
-const SP = new URLSearchParams(location.search).get('spacing') === 'old' ? 1 : (+new URLSearchParams(location.search).get('spacing') || (innerWidth / innerHeight < .9 ? 2.1 : 1.34));
+const SP = new URLSearchParams(location.search).get('spacing') === 'old' ? 1 : (+new URLSearchParams(location.search).get('spacing') || (innerWidth / innerHeight < .9 ? 3.4 : 1.34));
+const ZK = SP / 2.1;   // scenery that was placed for the 2.1 field is spread along the longer one
 const AZ_ARENA = 20 * SP + .4;
 const TOWERS = [[-23, 15.5], [23, 15.5], [-23, -15.5], [23, -15.5], [0, 20], [0, -20]].map(([x, z]) => [x, z * SP]);
 
@@ -18,8 +19,8 @@ export const RIVER_HW = 2.1;                       // deep water half-width
 export const riverC = x => 1.8 * Math.sin(x * .09); // gentle meander of the river centreline
 export const CROSSINGS = [-23, 0, 23];             // stone fords, one per lane
 export const CROSS_HW = 2.6;                       // walkable half-width of a ford
-export const LAKES = [[-15, -9, 3.6], [15, 9, 3.6]];
-export const FORESTS = [[-20, 12, 3.8], [20, -12, 3.8]];  // in-arena clusters: concealment
+export const LAKES = [[-15, -9 * ZK, 3.6], [15, 9 * ZK, 3.6]];
+export const FORESTS = [[-20, 12 * ZK, 3.8], [20, -12 * ZK, 3.8], [-20, -26 * ZK / 1.4, 3.6], [20, 26 * ZK / 1.4, 3.6]];  // in-arena clusters: concealment
 export function inRiver(x, z) {
   for (const cx of CROSSINGS) if (Math.abs(x - cx) < CROSS_HW) return false;
   return Math.abs(z - riverC(x)) < RIVER_HW;
@@ -123,7 +124,6 @@ export async function loadEnv(scene, renderer) {
   // dress the towers in the same stone
   // towers keep their plain stone material: the ground texture turned them olive
   scene.background = new THREE.Color(0xa9bdd2);
-  scene.fog = new THREE.Fog(0xa9bdd2, 170, 340);
 
   // sky dome
   const sky = new THREE.Mesh(new THREE.SphereGeometry(150, 24, 16), new THREE.ShaderMaterial({
@@ -323,29 +323,6 @@ export async function loadEnv(scene, renderer) {
       pine(bx + rr(-3.2, 3.2), bz + rr(-3.2, 3.2), near ? rr(.9, 1.4) : rr(1.3, 2.2), true);
     if (rnd() < .4) add('boulder_01', bx + rr(-3, 3), bz + rr(-3, 3), rr(.9, 1.8), rnd() * 6.283, false);
     if (rnd() < .25) add('dead_tree_trunk_02', bx + rr(-3, 3), bz + rr(-3, 3), rr(.9, 1.3), rnd() * 6.283, false);
-  }
-
-  // valley wall: ground climbs out of frame behind the far towers, treeline on the crest, outside the play area and the fog veil
-  {
-    const RW = 320, RD = 70, z0 = -(AZ_ARENA + 3);
-    const g = new THREE.PlaneGeometry(RW, RD, 128, 40); g.rotateX(-Math.PI / 2);
-    const p = g.attributes.position, col = new Float32Array(p.count * 3), c = new THREE.Color(); const hfn = (x, t) => 62 * Math.pow(t, 1.35) + Math.sin(x * .09 + 1) * 2.4 * t + Math.sin(x * .23) * 1.1 * t;
-    const crest = [];
-    for (let i = 0; i < p.count; i++) {
-      const x = p.getX(i), t = (p.getZ(i) + RD / 2) / RD;   // 0 at the arena side .. 1 far
-      p.setZ(i, z0 - t * RD); p.setY(i, hfn(x, t) * (.4 + Math.min(1, Math.abs(x) / 30) * .8) * 1 + .0);
-      c.set(0x5c7a3c).lerp(new THREE.Color(0x7a6f55), Math.min(1, t * t * 1.4)).multiplyScalar(.85 + Math.sin(x * .7 + t * 9) * .06); col.set([c.r, c.g, c.b], i * 3);
-    }
-    g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.computeVertexNormals();
-    const ridgeM = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true })); ridgeM.receiveShadow = true; scene.add(ridgeM);
-    const rm = [], hAt = (x, t) => hfn(x, t) * (.4 + Math.min(1, Math.abs(x) / 30) * .8);
-    for (let i = 0; i < 120; i++) {
-      const x = rr(-80, 80), t = rr(.12, .55), y = hAt(x, t);
-      pine(x, z0 - t * RD, rr(1.1, 2.1), true, undefined, y - .1);
-      if (i % 5 === 0) rm.push(mm(rr(-60, 60), 0, 0, 1, 1, 1, 0));
-    }
-    for (let i = 0; i < 18; i++) { const x = rr(-65, 65), t = rr(.12, .6); rm.push(mm(x, hAt(x, t) + .1, z0 - t * RD, rr(1.5, 3.4), rr(1, 2.2), rr(1.5, 3.4), rnd() * 6)); }
-    const im = new THREE.InstancedMesh(rockG, rockM, rm.length); rm.forEach((m, i) => im.setMatrixAt(i, m)); im.castShadow = true; im.receiveShadow = true; scene.add(im);
   }
 
   instanced('pine_sapling_small', pineMats, true);

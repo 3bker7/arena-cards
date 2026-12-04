@@ -2,11 +2,11 @@ import * as THREE from 'three';
 import { CARDS, DECK, PORTRAITS, TEAM, buildUnit, buildTower, loadModels, makePortraits } from './units.js';
 import { FX, ring, updateRings } from './fx.js';
 import { sfx, unlockAudio } from './audio.js';
-import { loadEnv, waterAt, dryPoint, riverC, CROSSINGS, CROSS_HW, RIVER_HW, FORESTS } from './env.js';
+import { loadEnv, waterAt, dryPoint, riverC, CROSSINGS, CROSS_HW, RIVER_HW, FORESTS, LAKES } from './env.js';
 import { createFog, BRUSH } from './fog.js';
 
 const Q = new URLSearchParams(location.search);
-const SPACING = Q.get('spacing') === 'old' ? 1 : (+Q.get('spacing') || (innerWidth / innerHeight < .9 ? 2.1 : 1.34));   // 1.34 widens the field for longer wars
+const SPACING = Q.get('spacing') === 'old' ? 1 : (+Q.get('spacing') || (innerWidth / innerHeight < .9 ? 3.4 : 1.34));   // 1.34 widens the field for longer wars
 const W = 26, L = 20 * SPACING, ZONE = 2.5, DUR = 180;
 const CAPX = 23, CAPZ = 13 * SPACING;   // deployable rectangle, scaled with the field
 const NOAI = Q.has('noai');
@@ -25,7 +25,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x93a9bd);
 scene.fog = new THREE.Fog(0xa9bdd2, 170, 340);
 
-const camera = new THREE.PerspectiveCamera(46, innerWidth / innerHeight, .5, 500);
+const camera = new THREE.PerspectiveCamera(46, innerWidth / innerHeight, 1, 1200);
 const CAM_TARGET = new THREE.Vector3(0, 0, 1);
 // default elevation 38 degrees above the horizontal: three-quarter view, slightly raised
 // CAMERA TILT. Landscape 38 degrees (Ahmed's setting). Portrait 46 degrees, picked by the builder on 2:34 PM
@@ -74,43 +74,42 @@ function fitCheck() {
 }
 function fitCamera() {
   fitCameraOnce();
+  { const dd = camera.position.length(); scene.fog.near = dd + 60; scene.fog.far = dd + 260; }
   if (Q.get('cam')) return;
   // slide the view so the near king's base sits on the bottom of the safe rect: no empty ground below it
   const sr = safeRect(), kings = towerWorldBoxes().filter(o => o.e.king && o.e.team === 0);
   if (!kings.length) return;
   const d = camera.position.clone().sub(CAM_TARGET);
   let z = CAM_TARGET.z;
-  for (let i = 0; i < 24; i++) {
+  for (let i = 0; i < 120; i++) {
     const b = projectBox(kings[0].box), err = sr.b - b.maxy;   // positive: king too high, move view toward the near side
     if (Math.abs(err) < 1) break;
-    z += err > 0 ? -.2 * Math.min(1, Math.abs(err) / 30) : .2 * Math.min(1, Math.abs(err) / 30);
+    z += (err > 0 ? -1 : 1) * Math.min(1.5, Math.abs(err) / 25);
     const tg = new THREE.Vector3(0, 0, z);
     camera.position.copy(tg).add(d); camera.lookAt(tg); camera.updateMatrixWorld();
   }
 }
 function fitCameraOnce() {
-  camera.fov = (innerWidth / innerHeight) < .9 ? 60 : 46; camera.updateProjectionMatrix();
+  camera.fov = +(Q.get('fov') || ((innerWidth / innerHeight) < .9 ? 50 : 46)); camera.updateProjectionMatrix();
   if (Q.get('cam')) { const [cy, cz, lz] = Q.get('cam').split(',').map(Number); camera.position.set(0, cy, cz); camera.lookAt(0, 0, lz); return; }
   const sr = safeRect();
   const boxes = towerWorldBoxes();
   const zmax = +(Q.get('zmax') || 15.5 * SPACING);
   const AX = 26.5, AZ = L + 1.2;
-  const groundPts = [[-AX, -AZ], [AX, -AZ], [-AX, 0], [AX, 0]].map(([x, z]) => new THREE.Vector3(x, 0, z));
+  const groundPts = [[-AX, 0], [AX, 0]].map(([x, z]) => new THREE.Vector3(x, 0, z));
   const place = d => { camera.position.copy(CAM_TARGET).addScaledVector(CAM_DIR, d); camera.lookAt(CAM_TARGET); camera.updateMatrixWorld(); camera.updateProjectionMatrix(); };
   const fits = d => {
     place(d);
-    for (const { box } of boxes) {
-      const b = projectBox(box);
-      if (b.minx < sr.l || b.maxx > sr.r || b.miny < sr.t || b.maxy > sr.b) return false;
-    }
+    let mnx = 1e9, mxx = -1e9, mny = 1e9, mxy = -1e9;
+    for (const { box } of boxes) { const b = projectBox(box); mnx = Math.min(mnx, b.minx); mxx = Math.max(mxx, b.maxx); mny = Math.min(mny, b.miny); mxy = Math.max(mxy, b.maxy); }
+    if (mnx < sr.l || mxx > sr.r || mxy - mny > sr.b - sr.t) return false;   // vertical: only the SPAN must fit, the view is slid afterwards
     for (const p of groundPts) {
-      const v = p.clone().project(camera);
-      const sx = (v.x + 1) / 2 * innerWidth, sy = (1 - v.y) / 2 * innerHeight;
-      if (sx < sr.l || sx > sr.r || sy < sr.t || sy > sr.b) return false;
+      const v = p.clone().project(camera), sx = (v.x + 1) / 2 * innerWidth;
+      if (sx < sr.l || sx > sr.r) return false;
     }
     return true;
   };
-  let lo = 16, hi = 200;
+  let lo = 16, hi = 700;
   if (!fits(hi)) { place(hi); return; }
   for (let i = 0; i < 26; i++) { const mid = (lo + hi) / 2; if (fits(mid)) hi = mid; else lo = mid; }
   place(hi);
@@ -435,7 +434,19 @@ function stepUnit(e, dt) {
         face = ang;
         const sx = e.x + Math.sin(ang) * sp;
         if (!waterAt(sx, e.z)) { nx = sx; nz = e.z; }
-        else { const sz = e.z + Math.cos(ang) * sp; if (!waterAt(e.x, sz)) { nx = e.x; nz = sz; } else { nx = e.x; nz = e.z; } }
+        else { const sz = e.z + Math.cos(ang) * sp; if (!waterAt(e.x, sz)) { nx = e.x; nz = sz; } else {
+          // boxed in against a lake: walk round its bank on the side that leads toward the target
+          nx = e.x; nz = e.z;
+          for (const [lx, lz, lr] of LAKES) {
+            const dx = e.x - lx, dz = e.z - lz, dd = Math.hypot(dx, dz) || .001;
+            if (dd > lr + 1.6) continue;
+            let tx = -dz / dd, tz = dx / dd; if (tx * (tgt.x - e.x) + tz * (tgt.z - e.z) < 0) { tx = -tx; tz = -tz; }
+            const ox = (dx / dd) * .25 * sp, oz = (dz / dd) * .25 * sp;   // a little outward so it never slides into the water
+            const cx2 = e.x + tx * sp + ox, cz2 = e.z + tz * sp + oz;
+            if (!waterAt(cx2, cz2)) { nx = cx2; nz = cz2; face = Math.atan2(tx, tz); }
+            break;
+          }
+        } }
       }
     }
     e.x = nx; e.z = nz;
@@ -764,11 +775,11 @@ Promise.all([envReady, modelsReady]).finally(() => {
   requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => { window.__ready = true; }, 300)));
 });
 
-window.__scene = scene; window.__setLevel = setLevel; window.__level = () => LEVEL; window.__portraits = PORTRAITS;
+window.__cam = camera; window.__scene = scene; window.__setLevel = setLevel; window.__level = () => LEVEL; window.__portraits = PORTRAITS;
 window.__info = renderer.info;
 window.__game = { ents, mana, state: () => ({ over, crowns, t: time, winner }) };
 window.__dbg = {
-  play, aiStep, fitCheck, arenaCoverage, resolveChoice, fillSlot, start: startMatch, get started() { return started; }, guardPick,
+  waterAt, play, aiStep, fitCheck, arenaCoverage, resolveChoice, fillSlot, start: startMatch, get started() { return started; }, guardPick,
   get pendingTower() { return pendingTower; },
   get ents() { return ents; }, get mana() { return mana; }, get hand() { return hand; }, get time() { return time; }, get over() { return over; },
   get flames() { return FLAMES; }, get flameReady() { return flameReady; }, placeFlame(x, z) { placeFlame(x, z); flameReady = 0; flameT = FLAME_CHARGE; },
