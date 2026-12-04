@@ -9,7 +9,7 @@ let seed = 20261204;
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 const rr = (a, b) => a + rnd() * (b - a);
 
-const SP = new URLSearchParams(location.search).get('spacing') === 'old' ? 1 : 1.34;
+const SP = new URLSearchParams(location.search).get('spacing') === 'old' ? 1 : (+new URLSearchParams(location.search).get('spacing') || 1.34);
 const TOWERS = [[-23, 15.5], [23, 15.5], [-23, -15.5], [23, -15.5], [0, 20], [0, -20]].map(([x, z]) => [x, z * SP]);
 
 // ---- terrain: river with fords, lakes, forest ----

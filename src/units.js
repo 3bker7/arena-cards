@@ -129,7 +129,7 @@ export function buildUnit(type, team) {
   if (type === 'thunderbird') { kit(new THREE.ConeGeometry(.5, 1.2, 4), MET(0x7fb6ff, 0x224488, .5), 0, 1.3, 0, Math.PI / 2, 0, 0); body.position.y = 1.6; }
 
   let gm = 1;
-  const SOLDIER = ['knight', 'lancer', 'bulwark', 'giant', 'reaper', 'bomber', 'goblins', 'shadow', 'mender'];
+  const SOLDIER = ['knight', 'lancer', 'bulwark', 'giant', 'reaper', 'bomber', 'goblins', 'shadow', 'mender', 'archers', 'wizard', 'frost'];
   const src = type === 'thunderbird' ? MODELS.Parrot : (SOLDIER.includes(type) ? MODELS.Soldier : null);
   if (src) {
     body.traverse(o => { if (o.isMesh && o.userData.proc) o.visible = false; });
@@ -155,6 +155,7 @@ export function buildUnit(type, team) {
     if (acts.Idle) acts.Idle.play();
     if (acts.Walk) { acts.Walk.play(); acts.Walk.weight = 0; }
     if (acts.parrot_A_) { acts.parrot_A_.play(); acts.parrot_A_.timeScale = 1.6; }
+    mixer.update(.01);   // pose immediately, never show the T-pose
     g.userData.mixer = mixer; g.userData.acts = acts; gm = 1;
   }
 
