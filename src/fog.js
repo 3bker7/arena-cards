@@ -54,7 +54,15 @@ export function createFog(scene, W, L) {
         float fade = 0.62 + 0.38 * sin(T * 0.1337 + ph * 0.63 + 1.1);
         vec4 mv = modelViewMatrix * vec4(ip + drift, 1.0);
         mv.xy += position.xy * sc * grow;
-        vUv = uv; vTile = aTile; vAlpha = aAlpha; vFade = fade;
+        // four rotations and a mirror per instance, so nine puff tiles read as seventy two
+        // shapes instead of nine repeats when the camera is pulled in close
+        vec2 tuv = uv - 0.5;
+        float rot = floor(aSeed.x * 4.0);
+        if (rot > 2.5) tuv = vec2(-tuv.y, tuv.x);
+        else if (rot > 1.5) tuv = -tuv;
+        else if (rot > 0.5) tuv = vec2(tuv.y, -tuv.x);
+        if (aSeed.z > 0.5) tuv.x = -tuv.x;
+        vUv = tuv + 0.5; vTile = aTile; vAlpha = aAlpha; vFade = fade;
         gl_Position = projectionMatrix * mv;
       }`,
     fragmentShader: `
@@ -216,9 +224,10 @@ export function createFog(scene, W, L) {
   let lastMask = -1, maskEvery = 100, detail = 1, front = 24;
   function rebuildMask(sources) {
     const d = maskData;
-    for (let j = 0; j < CH; j++) {
+    const st = detail >= 1 ? 1 : 2;      // a low step rebuilds the veil at half resolution
+    for (let j = 0; j < CH; j += st) {
       const z = (0.5 - j / (CH - 1)) * MLv;
-      for (let i = 0; i < CW; i++) {
+      for (let i = 0; i < CW; i += st) {
         const x = (i / (CW - 1) - .5) * MWv;
         let cov = 0;
         for (let k = 0; k < sources.length; k++) {
@@ -227,7 +236,11 @@ export function createFog(scene, W, L) {
           const d2 = dx * dx + dz * dz;
           if (d2 < r * r) { const c = 1 - Math.sqrt(d2) / r; if (c > cov) cov = c; }
         }
-        d[j * CW + i] = Math.max(0, Math.min(255, (1 - cov) * 255)) | 0;
+        const v = Math.max(0, Math.min(255, (1 - cov) * 255)) | 0;
+        for (let b = 0; b < st; b++) for (let a = 0; a < st; a++) {
+          const jj = j + b, ii = i + a;
+          if (jj < CH && ii < CW) d[jj * CW + ii] = v;
+        }
       }
     }
     tex.needsUpdate = true;
@@ -236,8 +249,11 @@ export function createFog(scene, W, L) {
     plane, tex, smokeMat: smokeMats[0], smokeMats,
     setDetail(k) {
       detail = k >= 1 ? 1 : .5;
-      maskEvery = detail >= 1 ? 100 : 200;
-      for (let i = 1; i < group.children.length; i++) group.children[i].visible = detail >= 1;
+      // the smoke's layers are the concealment, so a low quality step never takes one off.
+      // the only thing it lowers is the internal resolution of the vision veil and how often
+      // that veil is rebuilt.
+      maskEvery = detail >= 1 ? 100 : 240;
+      for (let i = 0; i < group.children.length; i++) group.children[i].visible = true;
     },
     // how thick the smoke is at a world point, 0 clear to 1 opaque: the same number that drives
     // the billboards drives the health bar fade, so nothing flips on or off by itself
