@@ -82,7 +82,7 @@ export function createFog(scene, W, L) {
     update(sources) {
       ctx.globalCompositeOperation = 'source-over';
       ctx.clearRect(0, 0, CW, CH);
-      ctx.fillStyle = 'rgba(40,52,66,0.42)';
+      ctx.fillStyle = 'rgba(38,50,58,0.30)';
       ctx.fillRect(0, 0, CW, CH);
       ctx.drawImage(mot, 0, 0);
       // nothing is permanently revealed: the veil is only lifted by live vision sources

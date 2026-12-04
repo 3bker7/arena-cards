@@ -131,86 +131,94 @@ export async function loadEnv(scene, renderer) {
     map: diff || null, normalMap: nor || null, roughnessMap: rough || null,
     color: diff ? 0xc6d69c : 0x7a8a5e, roughness: .95, metalness: 0
   });
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(420, 420, 1, 1), gmat);
-  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
-  // ---- arena ground colour, painted once into a canvas: no subdivision, no extra normals, no shadow geometry
-  const AXW = 26.5 * XK, AZW = AZ_ARENA + 1.5;
-  const groundCanvas = (() => {
-    const S = 1024, cv = document.createElement('canvas'); cv.width = cv.height = S;
+  // one continuous ground surface: a worn clearing that grades outward into darker, rougher ground.
+  // everything is painted into one map over the whole plane, so there is no patch, seam or rectangle.
+  const groundMap = (() => {
+    const S = 2048, cv = document.createElement('canvas'); cv.width = cv.height = S;
     const g = cv.getContext('2d');
-    const px = (x) => (x / AXW * .5 + .5) * S, pz = (z) => (z / AZW * .5 + .5) * S;
-    const ux = S / (AXW * 2), uz = S / (AZW * 2);
-    if (diff && diff.image) { const pat = g.createPattern(diff.image, 'repeat'); g.fillStyle = pat; g.fillRect(0, 0, S, S); }
-    else { g.fillStyle = '#8d9a5f'; g.fillRect(0, 0, S, S); }
-    g.fillStyle = 'rgba(92,108,62,.6)'; g.fillRect(0, 0, S, S);
-    const blob = (x, z, rx, rz, col, a) => {
-      const R = Math.max(rx * ux, rz * uz);
-      const gr = g.createRadialGradient(px(x), pz(z), 0, px(x), pz(z), R);
-      gr.addColorStop(0, col.replace('ALPHA', a)); gr.addColorStop(1, col.replace('ALPHA', 0));
-      g.fillStyle = gr; g.save(); g.translate(px(x), pz(z)); g.scale(1, (rz * uz) / R); g.translate(-px(x), -pz(z));
-      g.beginPath(); g.arc(px(x), pz(z), R, 0, 6.284); g.fill(); g.restore();
+    const WORLD = 420, w2p = S / WORLD;
+    const PX = (x) => (x + WORLD / 2) * w2p, PZ = (z) => (z + WORLD / 2) * w2p;
+    if (diff && diff.image) {
+      const n = 4, t = S / n;
+      for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) g.drawImage(diff.image, i * t, j * t, t, t);
+    } else { g.fillStyle = '#7a7a52'; g.fillRect(0, 0, S, S); }
+    const grad = g.createRadialGradient(S / 2, S / 2, S * .06, S / 2, S / 2, S * .46);
+    grad.addColorStop(0, 'rgba(178,168,120,.92)');
+    grad.addColorStop(.45, 'rgba(150,152,102,.85)');
+    grad.addColorStop(.75, 'rgba(92,104,66,.9)');
+    grad.addColorStop(1, 'rgba(58,70,44,.96)');
+    g.globalCompositeOperation = 'multiply';
+    g.fillStyle = grad; g.fillRect(0, 0, S, S);
+    g.globalCompositeOperation = 'source-over';
+    const blob = (x, z, rx, rz, col) => {
+      const R = Math.max(rx, rz) * w2p;
+      const gr = g.createRadialGradient(PX(x), PZ(z), 0, PX(x), PZ(z), R);
+      gr.addColorStop(0, col.replace('ALPHA', .55)); gr.addColorStop(1, col.replace('ALPHA', 0));
+      g.fillStyle = gr; g.beginPath(); g.arc(PX(x), PZ(z), R, 0, 6.284); g.fill();
     };
-    for (let i = 0; i < 260; i++) {
-      const x = rr(-AXW, AXW), z = rr(-AZW, AZW), r = rr(1.5, 5.5);
-      const k = rnd();
-      blob(x, z, r, r * rr(.6, 1.2), k < .45 ? 'rgba(120,142,74,ALPHA)' : k < .78 ? 'rgba(150,150,96,ALPHA)' : 'rgba(96,104,60,ALPHA)', .5);
+    for (let i = 0; i < 220; i++) {
+      const a = rnd() * 6.283, rad = (22 + rnd() * 26) * (rnd() < .5 ? .78 : 1.12);
+      blob(Math.cos(a) * rad * .72, Math.sin(a) * rad * 1.5, rr(4, 11), rr(5, 14), 'rgba(74,86,52,ALPHA)');
     }
-    for (let i = 0; i < 40; i++) blob(rr(-AXW, AXW), rr(-AZW, AZW), rr(2, 6), rr(2, 6), 'rgba(146,132,96,ALPHA)', .35);
-    for (let x = -AXW; x <= AXW; x += .7) {
+    for (let i = 0; i < 120; i++) {
+      const a = rnd() * 6.283, rad = rnd() * 20;
+      blob(Math.cos(a) * rad * .7, Math.sin(a) * rad * 1.6, rr(3, 9), rr(4, 12), 'rgba(168,158,112,ALPHA)');
+    }
+    for (let x = -70; x <= 70; x += .8) {
       const cz = riverC(x);
       for (const side of [-1, 1]) {
-        const z = cz + side * (RIVER_HW + rr(.4, 2.2));
-        blob(x, z, rr(.7, 1.6), rr(.5, 1.2), 'rgba(178,172,152,ALPHA)', .55);
-        if (rnd() < .5) blob(x, z + side * rr(.8, 2.2), rr(.8, 1.8), rr(.6, 1.4), 'rgba(150,140,112,ALPHA)', .4);
+        blob(x, cz + side * (RIVER_HW + rr(.4, 2.0)), rr(.8, 1.8), rr(.6, 1.4), 'rgba(186,180,158,ALPHA)');
       }
     }
     for (const cx of CROSSINGS) {
-      const wHalf = 2.1;
-      const gr = g.createLinearGradient(px(cx - wHalf), 0, px(cx + wHalf), 0);
-      gr.addColorStop(0, 'rgba(126,104,72,0)'); gr.addColorStop(.35, 'rgba(126,104,72,.5)');
-      gr.addColorStop(.5, 'rgba(116,94,64,.62)'); gr.addColorStop(.65, 'rgba(126,104,72,.5)'); gr.addColorStop(1, 'rgba(126,104,72,0)');
-      g.fillStyle = gr; g.fillRect(px(cx - wHalf), 0, px(cx + wHalf) - px(cx - wHalf), S);
-      for (let i = 0; i < 90; i++) {
-        const x = cx + rr(-wHalf, wHalf), z = rr(-AZW, AZW);
-        blob(x, z, rr(.25, .8), rr(.2, .7), 'rgba(96,78,52,ALPHA)', .5);
+      const wHalf = 2.6;
+      const gr = g.createLinearGradient(PX(cx - wHalf), 0, PX(cx + wHalf), 0);
+      gr.addColorStop(0, 'rgba(150,132,96,0)'); gr.addColorStop(.18, 'rgba(146,126,90,.55)');
+      gr.addColorStop(.38, 'rgba(112,90,60,.9)'); gr.addColorStop(.5, 'rgba(96,76,50,.95)');
+      gr.addColorStop(.62, 'rgba(112,90,60,.9)'); gr.addColorStop(.82, 'rgba(146,126,90,.55)'); gr.addColorStop(1, 'rgba(150,132,96,0)');
+      g.fillStyle = gr; g.fillRect(PX(cx - wHalf), PZ(-AZ_ARENA - 3), PX(cx + wHalf) - PX(cx - wHalf), PZ(AZ_ARENA + 3) - PZ(-AZ_ARENA - 3));
+      for (const rut of [-1.05, 1.05]) {
+        const rg = g.createLinearGradient(PX(cx + rut - .45), 0, PX(cx + rut + .45), 0);
+        rg.addColorStop(0, 'rgba(74,58,38,0)'); rg.addColorStop(.5, 'rgba(74,58,38,.5)'); rg.addColorStop(1, 'rgba(74,58,38,0)');
+        g.fillStyle = rg; g.fillRect(PX(cx + rut - .45), PZ(-AZ_ARENA - 3), PX(cx + rut + .45) - PX(cx + rut - .45), PZ(AZ_ARENA + 3) - PZ(-AZ_ARENA - 3));
       }
-      for (let i = 0; i < 26; i++) blob(cx + rr(-wHalf * 1.5, wHalf * 1.5), rr(-AZW, AZW), rr(.4, 1.2), rr(.3, .9), 'rgba(160,142,104,ALPHA)', .3);
+      for (let i = 0; i < 320; i++) {
+        const x = cx + rr(-wHalf * 1.25, wHalf * 1.25), z = rr(-AZ_ARENA - 2, AZ_ARENA + 2);
+        blob(x, z, rr(.25, 1.1), rr(.2, .9), rnd() < .55 ? 'rgba(88,70,46,ALPHA)' : 'rgba(160,142,104,ALPHA)');
+      }
     }
-    for (const cx of CROSSINGS) blob(cx, riverC(cx), 5.5, 4.2, 'rgba(126,104,72,ALPHA)', .45);
-    blob(0, 0, 9, 7, 'rgba(126,104,72,ALPHA)', .3);
-    g.globalCompositeOperation = 'destination-out';
-    const fade = (x0, y0, x1, y1, bx, by, bw, bh) => { const gr = g.createLinearGradient(x0, y0, x1, y1); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,1)'); g.fillStyle = gr; g.fillRect(bx, by, bw, bh); };
-    fade(0, 0, 0, S * .22, 0, 0, S, S * .22);
-    fade(0, S, 0, S * .78, 0, S * .78, S, S * .22);
-    fade(0, 0, S * .2, 0, 0, 0, S * .2, S);
-    fade(S, 0, S * .8, 0, S * .8, 0, S * .2, S);
-    g.globalCompositeOperation = 'source-over';
+    for (const cx of CROSSINGS) blob(cx, riverC(cx), 6, 4.5, 'rgba(112,90,60,ALPHA)');
+    blob(0, 0, 10, 8, 'rgba(120,98,66,ALPHA)');
     const t = new THREE.CanvasTexture(cv);
-    t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.needsUpdate = true;
+    t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.needsUpdate = true;
     return t;
   })();
-  const arenaGround = new THREE.Mesh(new THREE.PlaneGeometry(AXW * 2, AZW * 2),
-    new THREE.MeshStandardMaterial({ map: groundCanvas, transparent: true, roughness: .95, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
-  arenaGround.rotation.x = -Math.PI / 2; arenaGround.position.y = .012; arenaGround.receiveShadow = true; scene.add(arenaGround);
+  gmat.map = groundMap; gmat.color.set(0xffffff); gmat.needsUpdate = true;
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(420, 420, 1, 1), gmat);
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
 
-  const broadCanvas = (() => {
-    const S = 256, cv = document.createElement('canvas'); cv.width = cv.height = S;
-    const g = cv.getContext('2d');
-    g.fillStyle = '#ffffff'; g.fillRect(0, 0, S, S);
-    for (let i = 0; i < 90; i++) {
-      const x = rr(0, S), y = rr(0, S), r = rr(20, 70);
-      const gr = g.createRadialGradient(x, y, 0, x, y, r);
-      const v = Math.round(rr(206, 250));
-      gr.addColorStop(0, `rgba(${v},${v},${v},.55)`); gr.addColorStop(1, `rgba(${v},${v},${v},0)`);
-      g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 6.284); g.fill();
+  // ground cover: grass tufts and small stones, instanced, kept off the lane centres
+  {
+    const parts = [];
+    for (let i = 0; i < 3; i++) {
+      const g2 = new THREE.ConeGeometry(.085, .32, 3).toNonIndexed();
+      g2.translate(0, .16, 0); g2.rotateZ((i - 1) * .38); g2.rotateY(i * 2.1);
+      parts.push(g2);
     }
-    const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(3, 3); t.colorSpace = THREE.SRGBColorSpace;
-    return t;
-  })();
-  const broad = new THREE.Mesh(new THREE.PlaneGeometry(420, 420),
-    new THREE.MeshBasicMaterial({ map: broadCanvas, transparent: true, opacity: .55, blending: THREE.MultiplyBlending, depthWrite: false }));
-  broad.rotation.x = -Math.PI / 2; broad.position.y = .006; scene.add(broad);
-
+    const tuftG = mergeGeometries(parts, false);
+    const tuftM = new THREE.MeshStandardMaterial({ color: 0x7d8f4a, roughness: 1, flatShading: true });
+    const T = [], S2 = [], stG = new THREE.IcosahedronGeometry(.16, 0);
+    const stM = new THREE.MeshStandardMaterial({ color: 0x9d9482, roughness: 1, flatShading: true });
+    const spot = () => { for (let k = 0; k < 40; k++) { const x = rr(-28, 28), z = rr(-AZ_ARENA + 2, AZ_ARENA - 2); let laneD = 99; for (const cx of CROSSINGS) laneD = Math.min(laneD, Math.abs(x - cx)); if (laneD < 2.6 || waterAt(x, z)) continue; let towerD = 99; for (const [tx, tz] of TOWERS) towerD = Math.min(towerD, Math.hypot(x - tx, z - tz)); if (towerD < 4.4) continue; return [x, z]; } return null; };
+    for (let i = 0; i < 300; i++) { const s2 = spot(); if (!s2) continue; const k = rr(.55, 1.35); T.push(new THREE.Matrix4().compose(new THREE.Vector3(s2[0], 0, s2[1]), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rnd() * 6.283, 0)), new THREE.Vector3(k, rr(.7, 1.5), k))); }
+    for (let i = 0; i < 150; i++) { const s2 = spot(); if (!s2) continue; const k = rr(.35, 1.1); S2.push(new THREE.Matrix4().compose(new THREE.Vector3(s2[0], .04, s2[1]), new THREE.Quaternion().setFromEuler(new THREE.Euler(rnd(), rnd() * 6.283, rnd())), new THREE.Vector3(k, k * .7, k))); }
+    for (const [gm, mt, L, sh] of [[tuftG, tuftM, T, false], [stG, stM, S2, false]]) {
+      if (!L.length) continue;
+      const im = new THREE.InstancedMesh(gm, mt, L.length);
+      L.forEach((m, i) => im.setMatrixAt(i, m)); im.castShadow = sh; im.receiveShadow = true; scene.add(im);
+      im.userData.full = im.count; SCENERY.push(im);
+    }
+  }
   {
     const moundG = new THREE.SphereGeometry(1, 10, 6), mounds = [];
     for (let i = 0; i < 16; i++) {
@@ -228,33 +236,6 @@ export async function loadEnv(scene, renderer) {
     im.receiveShadow = true; scene.add(im);
   }
 
-
-  // ground cover: grass tufts and small stones, instanced, kept off the lane centres
-  {
-    const parts = [];
-    for (let i = 0; i < 3; i++) {
-      const g = new THREE.ConeGeometry(.085, .32, 3).toNonIndexed();
-      g.translate(0, .16, 0); g.rotateZ((i - 1) * .38); g.rotateY(i * 2.1);
-      parts.push(g);
-    }
-    const tuftG = mergeGeometries(parts, false);
-    const tuftM = new THREE.MeshStandardMaterial({ color: 0x7d8f4a, roughness: 1, flatShading: true });
-    const T = [], S = [], stG = new THREE.IcosahedronGeometry(.16, 0);
-    const stM = new THREE.MeshStandardMaterial({ color: 0x9d9482, roughness: 1, flatShading: true });
-    const spot = () => { for (let k = 0; k < 40; k++) { const x = rr(-28, 28), z = rr(-AZ_ARENA + 2, AZ_ARENA - 2); let laneD = 99; for (const cx of CROSSINGS) laneD = Math.min(laneD, Math.abs(x - cx)); if (laneD < 2.6 || waterAt(x, z)) continue; let towerD = 99; for (const [tx, tz] of TOWERS) towerD = Math.min(towerD, Math.hypot(x - tx, z - tz)); if (towerD < 4.4) continue; return [x, z]; } return null; };
-    for (let i = 0; i < 300; i++) { const s = spot(); if (!s) continue; const k = rr(.55, 1.35); T.push(new THREE.Matrix4().compose(new THREE.Vector3(s[0], 0, s[1]), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rnd() * 6.283, 0)), new THREE.Vector3(k, rr(.7, 1.5), k))); }
-    for (let i = 0; i < 150; i++) { const s = spot(); if (!s) continue; const k = rr(.35, 1.1); S.push(new THREE.Matrix4().compose(new THREE.Vector3(s[0], .04, s[1]), new THREE.Quaternion().setFromEuler(new THREE.Euler(rnd(), rnd() * 6.283, rnd())), new THREE.Vector3(k, k * .7, k))); }
-    for (const [g, mt, L, sh] of [[tuftG, tuftM, T, false], [stG, stM, S, false]]) {
-      if (!L.length) continue;
-      const im = new THREE.InstancedMesh(g, mt, L.length);
-      L.forEach((m, i) => im.setMatrixAt(i, m)); im.castShadow = sh; im.receiveShadow = true; scene.add(im);
-      im.userData.full = im.count; SCENERY.push(im);
-    }
-  }
-
-  // a worn dirt path down the middle
-  const path = new THREE.Mesh(new THREE.PlaneGeometry(8.5, 44), new THREE.MeshStandardMaterial({ color: 0x8a7a58, roughness: 1, transparent: true, opacity: .2, depthWrite: false }));
-  path.rotation.x = -Math.PI / 2; path.position.y = .015; scene.add(path);
   // dress the towers in the same stone
   // towers keep their plain stone material: the ground texture turned them olive
   scene.background = new THREE.Color(0xa9bdd2);

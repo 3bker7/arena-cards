@@ -128,8 +128,49 @@ const modelsReady = loadModels().catch(e => console.warn('models', e));
 
 FX.init(scene);
 const fog = createFog(scene, W, L);
+if (Q.has('nofog')) fog.plane.visible = false;
 const FLAMES = [], FLAME_R = 6, FLAME_BURN = 90, FLAME_CHARGE = 60;
+// scout reveal: a placeable that lights an area for a fixed time, on the same vision system as units
+const REVEALS = [], SCOUT_R = 9.5, SCOUT_T = 16, SCOUT_COST = 2, SCOUT_CD = 20;
+let scoutReady = 1, scoutT = 0, scoutArmed = false;
 let flameReady = 1, flameT = 0, flameArmed = false, fogTick = 0;
+
+function placeReveal(x, z) {
+  const grp = new THREE.Group(); grp.position.set(x, 0, z);
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(SCOUT_R, 40),
+    new THREE.MeshBasicMaterial({ color: 0xbfe6ff, transparent: true, opacity: .14, depthWrite: false }));
+  disc.rotation.x = -Math.PI / 2; disc.position.y = .06; grp.add(disc);
+  const rim = new THREE.Mesh(new THREE.RingGeometry(SCOUT_R * .96, SCOUT_R, 48),
+    new THREE.MeshBasicMaterial({ color: 0x9fd8ff, transparent: true, opacity: .55, depthWrite: false }));
+  rim.rotation.x = -Math.PI / 2; rim.position.y = .07; grp.add(rim);
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(.16, .5, 7, 8, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xbfe6ff, transparent: true, opacity: .18, depthWrite: false, side: THREE.DoubleSide }));
+  beam.position.y = 3.5; grp.add(beam);
+  scene.add(grp);
+  const el = document.createElement('div');
+  el.className = 'scouttag';
+  el.textContent = String(SCOUT_T);
+  barsRoot.appendChild(el);
+  REVEALS.push({ x, z, r: SCOUT_R, t: SCOUT_T, grp, rim, disc, beam, el });
+}
+function updateReveals(dt) {
+  for (let i = REVEALS.length - 1; i >= 0; i--) {
+    const r = REVEALS[i];
+    r.t -= dt;
+    if (r.t <= 0) {
+      scene.remove(r.grp);
+      if (r.el.parentNode) r.el.parentNode.removeChild(r.el);
+      REVEALS.splice(i, 1);
+      continue;
+    }
+    const k = r.t / SCOUT_T;
+    r.rim.scale.setScalar(.35 + k * .65);
+    r.rim.material.opacity = .25 + k * .35;
+    r.disc.material.opacity = .07 + k * .1;
+    r.beam.material.opacity = .07 + k * .14;
+    r.el.textContent = Math.ceil(r.t);
+  }
+}
 
 function placeFlame(x, z) {
   const grp = new THREE.Group(); grp.position.set(x, 0, z);
@@ -620,9 +661,12 @@ function step(dt) {
     const src = [];
     for (const o of ents) { if (o.dead || o.team !== 0) continue; src.push({ x: o.x, z: o.z, r: visionOf(o) }); }
     for (const f of FLAMES) src.push({ x: f.x, z: f.z, r: FLAME_R + .5 });
+    for (const rv of REVEALS) src.push({ x: rv.x, z: rv.z, r: rv.r });
     fog.update(src);
   }
   enemyVision();
+  updateReveals(dt);
+  if (scoutReady < 1) { scoutT -= dt; if (scoutT <= 0) { scoutReady = 1; scoutT = 0; renderHand(); } }
   FX.update(dt); updateRings(dt);
   if (time >= DUR) end(crowns[0] > crowns[1] ? 0 : crowns[1] > crowns[0] ? 1 : -1);
   updHUD();
@@ -677,6 +721,12 @@ function renderHand() {
   fc.innerHTML = `<div class="cost">${flameReady >= 1 ? 0 : Math.ceil(flameT)}</div><div class="ic"><span class="flm"></span></div><div class="nm">شعلة</div>`;
   fc.addEventListener('pointerdown', ev => { ev.preventDefault(); if (flameReady < 1) return; flameArmed = !flameArmed; selected = -1; renderHand(); });
   handEl.appendChild(fc);
+  const sc = document.createElement('div');
+  sc.className = 'card fc' + (scoutArmed ? ' sel' : '') + (scoutReady < 1 || mana[0] < SCOUT_COST ? ' off' : '');
+  sc.style.setProperty('--c', '#7fd8ff');
+  sc.innerHTML = `<div class="cost">${scoutReady >= 1 ? SCOUT_COST : Math.ceil(scoutT)}</div><div class="ic">🔭</div><div class="nm">كشاف</div>`;
+  sc.addEventListener('pointerdown', ev => { ev.preventDefault(); if (scoutReady < 1 || mana[0] < SCOUT_COST) return; scoutArmed = !scoutArmed; selected = -1; flameArmed = false; renderHand(); });
+  handEl.appendChild(sc);
 }
 function updHUD() {
   document.getElementById('timer').textContent = `${Math.floor(Math.max(0, DUR - time) / 60)}:${String(Math.max(0, Math.floor(DUR - time) % 60)).padStart(2, '0')}`;
@@ -702,6 +752,10 @@ renderer.domElement.addEventListener('pointerdown', ev => {
   ndc.y = -(ev.clientY / innerHeight) * 2 + 1;
   ray.setFromCamera(ndc, camera);
   if (!ray.ray.intersectPlane(plane, hit)) return;
+  if (scoutArmed && scoutReady >= 1 && mana[0] >= SCOUT_COST) {
+    placeReveal(Math.max(-W, Math.min(W, hit.x)), Math.max(-L, Math.min(L, hit.z)));
+    mana[0] -= SCOUT_COST; scoutReady = 0; scoutT = SCOUT_CD; scoutArmed = false; renderHand(); return;
+  }
   if (flameArmed && flameReady >= 1) {
     placeFlame(Math.max(-W, Math.min(W, hit.x)), Math.max(-L, Math.min(L, hit.z)));
     flameReady = 0; flameT = FLAME_CHARGE; flameArmed = false; renderHand(); return;
@@ -843,6 +897,12 @@ function updateBars() {
     b.fill.style.width = (frac >= .999 ? 100 : frac < .03 ? 3 : frac * 100).toFixed(1) + '%';
     if (b.el.style.display !== 'block') b.el.style.display = 'block';
   }
+  for (const r of REVEALS) {
+    projectPt(r.x, 3.0, r.z);
+    const off = _sz > 1 || _sx < -40 || _sx > W + 40;
+    r.el.style.display = off ? 'none' : 'block';
+    if (!off) { r.el.style.left = (_sx | 0) + 'px'; r.el.style.top = (_sy | 0) + 'px'; }
+  }
 }
 
 // hit feedback on the tower body: shake, a short scale kick and a brief additive flash shell
@@ -881,6 +941,7 @@ function enemyVision() {
       const R = visionOf(f);
       if (Math.abs(e.x - f.x) < R && Math.abs(e.z - f.z) < R && Math.hypot(e.x - f.x, e.z - f.z) < R) { seen = true; break; }
     }
+    if (!seen) for (const rv of REVEALS) { if (Math.hypot(e.x - rv.x, e.z - rv.z) < rv.r) { seen = true; break; } }
     e.seen = seen;
     if (e.obj) e.obj.visible = seen;
     if (!seen && e.bar) dropBar(e);
@@ -981,7 +1042,7 @@ window.__dbg = {
   waterAt, play, aiStep, fitCheck, arenaCoverage, resolveChoice, fillSlot, start: startMatch, get started() { return started; }, guardPick,
   get pendingTower() { return pendingTower; },
   get ents() { return ents; }, get mana() { return mana; }, get hand() { return hand; }, get time() { return time; }, get over() { return over; },
-  get flames() { return FLAMES; }, get flameReady() { return flameReady; }, placeFlame(x, z) { placeFlame(x, z); flameReady = 0; flameT = FLAME_CHARGE; },
+  get flames() { return FLAMES; }, get reveals() { return REVEALS; }, placeReveal(x, z) { placeReveal(x, z); }, get flameReady() { return flameReady; }, placeFlame(x, z) { placeFlame(x, z); flameReady = 0; flameT = FLAME_CHARGE; },
   advance(n) { for (let i = 0; i < n; i++) { if (over) break; step(1 / 30); } },
   reset() {
     for (const e of ents) { dropBar(e); if (e.obj && e.obj.parent) scene.remove(e.obj); }
@@ -991,6 +1052,8 @@ window.__dbg = {
     surgeShown = false; mana = [10, 10]; crowns = [0, 0]; time = 0; over = false; winner = -1;
     deck = DECK.slice().sort(() => Math.random() - .5); hand = deck.splice(0, 4);
     flameReady = 1; flameT = 0; flameArmed = false; aiT = 1.5;
+    for (const r of REVEALS) { scene.remove(r.grp); if (r.el.parentNode) r.el.parentNode.removeChild(r.el); }
+    REVEALS.length = 0; scoutReady = 1; scoutT = 0; scoutArmed = false;
     document.getElementById('msg').classList.remove('on');
     renderHand();
   },
