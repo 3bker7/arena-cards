@@ -129,10 +129,33 @@ export async function loadEnv(scene, renderer) {
   for (const t of [diff, nor, rough]) if (t) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(18, 18); t.anisotropy = 4; if (t.colorSpace !== undefined) t.colorSpace = THREE.SRGBColorSpace; }
   const gmat = new THREE.MeshStandardMaterial({
     map: diff || null, normalMap: nor || null, roughnessMap: rough || null,
-    color: diff ? 0xd8d2ae : 0x7a8a5e, roughness: .95, metalness: 0
+    color: diff ? 0xc6d69c : 0x7a8a5e, roughness: .95, metalness: 0
   });
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(420, 420, 1, 1), gmat);
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+
+  // ground cover: grass tufts and small stones, instanced, kept off the lane centres
+  {
+    const parts = [];
+    for (let i = 0; i < 3; i++) {
+      const g = new THREE.ConeGeometry(.085, .32, 3).toNonIndexed();
+      g.translate(0, .16, 0); g.rotateZ((i - 1) * .38); g.rotateY(i * 2.1);
+      parts.push(g);
+    }
+    const tuftG = mergeGeometries(parts, false);
+    const tuftM = new THREE.MeshStandardMaterial({ color: 0x7d8f4a, roughness: 1, flatShading: true });
+    const T = [], S = [], stG = new THREE.IcosahedronGeometry(.16, 0);
+    const stM = new THREE.MeshStandardMaterial({ color: 0x9d9482, roughness: 1, flatShading: true });
+    const spot = () => { for (let k = 0; k < 40; k++) { const x = rr(-28, 28), z = rr(-AZ_ARENA + 2, AZ_ARENA - 2); let laneD = 99; for (const cx of CROSSINGS) laneD = Math.min(laneD, Math.abs(x - cx)); if (laneD < 2.6 || waterAt(x, z)) continue; let towerD = 99; for (const [tx, tz] of TOWERS) towerD = Math.min(towerD, Math.hypot(x - tx, z - tz)); if (towerD < 4.4) continue; return [x, z]; } return null; };
+    for (let i = 0; i < 300; i++) { const s = spot(); if (!s) continue; const k = rr(.55, 1.35); T.push(new THREE.Matrix4().compose(new THREE.Vector3(s[0], 0, s[1]), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rnd() * 6.283, 0)), new THREE.Vector3(k, rr(.7, 1.5), k))); }
+    for (let i = 0; i < 150; i++) { const s = spot(); if (!s) continue; const k = rr(.35, 1.1); S.push(new THREE.Matrix4().compose(new THREE.Vector3(s[0], .04, s[1]), new THREE.Quaternion().setFromEuler(new THREE.Euler(rnd(), rnd() * 6.283, rnd())), new THREE.Vector3(k, k * .7, k))); }
+    for (const [g, mt, L, sh] of [[tuftG, tuftM, T, false], [stG, stM, S, false]]) {
+      if (!L.length) continue;
+      const im = new THREE.InstancedMesh(g, mt, L.length);
+      L.forEach((m, i) => im.setMatrixAt(i, m)); im.castShadow = sh; im.receiveShadow = true; scene.add(im);
+      im.userData.full = im.count; SCENERY.push(im);
+    }
+  }
 
   // a worn dirt path down the middle
   const path = new THREE.Mesh(new THREE.PlaneGeometry(8.5, 44), new THREE.MeshStandardMaterial({ color: 0x8a7a58, roughness: 1, transparent: true, opacity: .2, depthWrite: false }));
@@ -284,66 +307,126 @@ export async function loadEnv(scene, renderer) {
   }
   { const im = new THREE.InstancedMesh(stoneG, stoneM2, flat.length); flat.forEach((m, i) => im.setMatrixAt(i, m)); im.receiveShadow = true; im.castShadow = true; scene.add(im); }
 
-  // trees: four original low-poly species (broadleaf, tall slender conifer, birch, shrub). Foliage is lumpy jittered blobs, not stacked cones.
+  // trees: five original species. A visible tapered trunk with a root flare, foliage built from several
+  // irregular blobs at different heights, and a bare species for dead timber. Nothing is placed in a lane.
   let ts = 4242; const trnd = () => (ts = (ts * 1664525 + 1013904223) >>> 0) / 4294967296;
-  const paint = (g, c, jit = .08) => { const n = g.attributes.position.count, a = new Float32Array(n * 3); const col = new THREE.Color(c); for (let i = 0; i < n; i++) { const k = 1 + (trnd() - .5) * jit * 2 + (g.attributes.position.getY(i) > 0 ? 0 : 0); a[i*3] = col.r * k; a[i*3+1] = col.g * k; a[i*3+2] = col.b * k; } g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g; };
+  const paint = (g, c, jit = .08) => { const n = g.attributes.position.count, a = new Float32Array(n * 3); const col = new THREE.Color(c); for (let i = 0; i < n; i++) { const k = 1 + (trnd() - .5) * jit * 2; a[i*3] = col.r * k; a[i*3+1] = col.g * k; a[i*3+2] = col.b * k; } g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g; };
   const blob = (r, x, y, z, c, sy = 1) => {
     const g = new THREE.IcosahedronGeometry(r, 1).toNonIndexed(); const p = g.attributes.position;
-    for (let i = 0; i < p.count; i += 3) { const j = 1 + (trnd() - .5) * .45; for (let k = 0; k < 3; k++) p.setXYZ(i + k, p.getX(i + k) * j, p.getY(i + k) * j * sy, p.getZ(i + k) * j); }
+    for (let i = 0; i < p.count; i += 3) { const j = 1 + (trnd() - .5) * .5; for (let k = 0; k < 3; k++) p.setXYZ(i + k, p.getX(i + k) * j, p.getY(i + k) * j * sy, p.getZ(i + k) * j); }
     g.translate(x, y, z); g.computeVertexNormals(); return paint(g, c, .12);
   };
-  const trunk = (r, h, lean = 0, c = 0x4a3524) => { const g = new THREE.CylinderGeometry(r * .65, r, h, 6).toNonIndexed(); g.translate(0, h / 2, 0); g.rotateZ(lean); return paint(g, c, .06); };
+  // two tapering segments with a flare at the base, so the trunk reads as wood and not as a cone
+  const trunk = (r, h, lean = 0, c = 0x4a3524) => {
+    const flare = new THREE.CylinderGeometry(r * .95, r * 1.5, h * .16, 7).toNonIndexed(); flare.translate(0, h * .08, 0);
+    const lower = new THREE.CylinderGeometry(r * .72, r * .95, h * .5, 7).toNonIndexed(); lower.translate(r * lean * .15, h * .33, 0);
+    const upper = new THREE.CylinderGeometry(r * .42, r * .72, h * .42, 6).toNonIndexed(); upper.translate(r * lean * .55, h * .78, 0);
+    return [paint(flare, c, .05), paint(lower, c, .05), paint(upper, c, .05)];
+  };
+  const branch = (len, rad, ang, tilt, y, c) => {
+    const g = new THREE.CylinderGeometry(rad * .3, rad, len, 5).toNonIndexed();
+    g.translate(0, len / 2, 0); g.rotateZ(tilt); g.rotateY(ang); g.translate(0, y, 0);
+    return paint(g, c, .06);
+  };
   const SPECIES = {
-    oak: () => [trunk(.2, 1.5, .06), blob(1.25, 0, 2.5, 0, 0x2f6a2c), blob(.9, .8, 2.1, .3, 0x3b7633), blob(.85, -.7, 2.2, -.4, 0x28582a), blob(.75, .1, 3.2, .2, 0x44803a)],
-    fir: () => [trunk(.16, 1.2, 0), blob(.8, 0, 1.7, 0, 0x24472b, 1.1), blob(.62, .06, 2.7, .05, 0x2b5733, 1.35), blob(.45, 0, 3.6, 0, 0x336b3c, 1.6), blob(.24, 0, 4.3, 0, 0x3b7a44, 1.8)],
-    birch: () => [trunk(.1, 2.6, -.05, 0xd8d2c0), blob(.7, .15, 2.9, 0, 0x6f9a3a), blob(.55, -.4, 2.4, .2, 0x64893a), blob(.5, .45, 2.3, -.2, 0x7aa042)],
-    bush: () => [blob(.65, 0, .45, 0, 0x4a7a38, .8), blob(.5, .5, .35, .2, 0x3f6e32, .8), blob(.45, -.45, .3, -.2, 0x56853f, .8)],
+    oak: () => { const o = trunk(.27, 2.5, .05);
+      o.push(blob(1.1, 0, 3.35, 0, 0x2f6a2c, .82), blob(.92, .88, 2.95, .34, 0x3b7633, .78), blob(.88, -.82, 3.05, -.38, 0x28582a, .82),
+              blob(.78, .16, 4.1, .18, 0x44803a, .78), blob(.68, -.52, 3.75, .55, 0x356e30, .72), blob(.6, .55, 3.85, -.5, 0x3d7536, .7));
+      return o; },
+    fir: () => { const o = trunk(.21, 2.1, 0, 0x40301f);
+      o.push(blob(.88, 0, 2.35, 0, 0x24472b, .72), blob(.74, .06, 3.15, .05, 0x2b5733, .78), blob(.6, -.04, 3.95, -.03, 0x336b3c, .82),
+              blob(.44, .03, 4.7, 0, 0x3b7a44, .9), blob(.27, 0, 5.4, 0, 0x437f4a, 1.05));
+      return o; },
+    birch: () => { const o = trunk(.14, 3.1, -.04, 0xd6cfbb);
+      o.push(blob(.72, .18, 3.55, 0, 0x6f9a3a, .8), blob(.58, -.44, 3.05, .2, 0x64893a, .78), blob(.52, .5, 2.95, -.18, 0x7aa042, .78),
+              blob(.42, .06, 4.15, .1, 0x82a84a, .86), blob(.3, -.2, 4.6, -.3, 0x8cb152, .9));
+      return o; },
+    dead: () => { const o = trunk(.19, 2.8, .04, 0x6b5a46);
+      o.push(branch(1.6, .1, .4, .82, 2.0, 0x6b5a46), branch(1.3, .09, 2.5, -1.0, 2.4, 0x6b5a46), branch(.95, .07, 4.2, .55, 2.9, 0x6b5a46), branch(.7, .06, 5.4, -.75, 3.2, 0x6b5a46));
+      return o; },
+    bush: () => [blob(.62, 0, .42, 0, 0x4a7a38, .8), blob(.48, .48, .33, .2, 0x3f6e32, .78), blob(.44, -.44, .3, -.2, 0x56853f, .78), blob(.34, .1, .66, .3, 0x5d8c44, .8)],
   };
   const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .95, flatShading: true });
   const geos = {}, treeMats = {}, treeMatsFar = {};
   for (const k in SPECIES) { geos[k] = mergeGeometries(SPECIES[k]().map(g => g.index ? g.toNonIndexed() : g), false); treeMats[k] = []; treeMatsFar[k] = []; }
+  // a lane is sacred: no trunk or crown inside a lane corridor or on a tower pad
+  const laneClear = (x, z) => {
+    for (const cx of CROSSINGS) if (Math.abs(x - cx) < 5.0) return false;
+    for (const [tx, tz] of TOWERS) if (Math.hypot(x - tx, z - tz) < 6.2) return false;
+    if (waterAt(x, z)) return false;
+    return true;
+  };
   const pine = (x, z, s, far, forceKind, y = 0) => {
-    const r = trnd(); const kind = forceKind || (r < .38 ? 'oak' : r < .68 ? 'fir' : r < .85 ? 'birch' : 'bush');
-    const sc = s * (.55 + trnd() * trnd() * 1.1 + trnd() * .5);
-    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler((trnd() - .5) * .1, trnd() * 6.283, (trnd() - .5) * .1));
-    const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(sc * (.85 + trnd() * .3), sc * (.8 + trnd() * .45), sc * (.85 + trnd() * .3)));
+    const r = trnd();
+    const kind = forceKind || (r < .32 ? 'oak' : r < .6 ? 'fir' : r < .74 ? 'birch' : r < .82 ? 'dead' : 'bush');
+    const sc = s * (.62 + trnd() * trnd() * .9 + trnd() * .45);
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler((trnd() - .5) * .08, trnd() * 6.283, (trnd() - .5) * .08));
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(sc * (.88 + trnd() * .24), sc * (.82 + trnd() * .5), sc * (.88 + trnd() * .24)));
     (far ? treeMatsFar : treeMats)[kind].push(m);
   };
   const instanced = (_model, mats, shadow) => {
+    const cc = new THREE.Color();
     for (const k in geos) {
       const L = mats[k]; if (!L.length) continue;
       const im = new THREE.InstancedMesh(geos[k], treeMat, L.length);
-      L.forEach((m, i) => im.setMatrixAt(i, m));
-      im.instanceMatrix.needsUpdate = true; im.castShadow = shadow; im.receiveShadow = true; scene.add(im);
+      L.forEach((m, i) => { im.setMatrixAt(i, m); const v = .86 + trnd() * .28; im.setColorAt(i, cc.setRGB(v, v * (.98 + trnd() * .06), v * .96)); });
+      im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      im.castShadow = shadow; im.receiveShadow = true; scene.add(im);
       im.userData.full = im.count; SCENERY.push(im);
     }
   };
   const pineMats = treeMats, pineMatsFar = treeMatsFar;
 
-  // dense forest clusters inside the arena (concealment, exported as FORESTS)
-  for (const [fx, fz, fr] of FORESTS) {
-    for (let i = 0; i < 11; i++) {
-      const a = rnd() * 6.283, r = Math.sqrt(rnd()) * fr;
-      pine(fx + Math.cos(a) * r, fz + Math.sin(a) * r, rr(.9, 1.5));
+  // groves: deliberate clusters, each with a few outliers, instead of an even sprinkle
+  const groves = FORESTS.map(([x, z, r]) => [x, z, r]);
+  for (let i = 0; i < 5; i++) {
+    for (let k = 0; k < 40; k++) {
+      const gx = rr(-25 * XK, 25 * XK), gz = rr(-AZ_ARENA * .78, AZ_ARENA * .78);
+      if (!laneClear(gx, gz) || Math.abs(gx) < 9) continue;
+      groves.push([gx, gz, rr(2.8, 4.6)]); break;
     }
-    for (let i = 0; i < 6; i++) {
-      const a = rnd() * 6.283, r = Math.sqrt(rnd()) * fr;
-      add(rnd() < .5 ? 'shrub_01' : 'fern_02', fx + Math.cos(a) * r, fz + Math.sin(a) * r, rr(1.1, 1.8), rnd() * 6.283, false);
+  }
+  for (const [gx, gz, gr] of groves) {
+    const n = 5 + Math.floor(rnd() * 5);
+    for (let i = 0; i < n; i++) {
+      const a = rnd() * 6.283, r = Math.sqrt(rnd()) * gr;
+      const x = gx + Math.cos(a) * r, z = gz + Math.sin(a) * r;
+      if (!laneClear(x, z)) continue;
+      pine(x, z, rr(.85, 1.5));
     }
-    add('dead_tree_trunk_02', fx + rr(-1, 1), fz + rr(-1, 1), rr(.8, 1.1), rnd() * 6.283, true);
+    for (let i = 0; i < 3; i++) {
+      const a = rnd() * 6.283, r = gr + rr(1.6, 5.2);
+      const x = gx + Math.cos(a) * r, z = gz + Math.sin(a) * r;
+      if (!laneClear(x, z)) continue;
+      pine(x, z, rr(.55, .95));
+    }
+    for (let i = 0; i < 4; i++) {
+      const a = rnd() * 6.283, r = Math.sqrt(rnd()) * gr;
+      add(rnd() < .5 ? 'shrub_01' : 'fern_02', gx + Math.cos(a) * r, gz + Math.sin(a) * r, rr(1.1, 1.8), rnd() * 6.283, false);
+    }
+    add('dead_tree_trunk_02', gx + rr(-1, 1), gz + rr(-1, 1), rr(.8, 1.1), rnd() * 6.283, true);
   }
 
-  // natural arena edge: a wild forest-and-rock belt just outside the curb
+  // a broken line of trees along both river banks, skipping the fords
+  for (let x = -30; x <= 30; x += 3.4) {
+    if (CROSSINGS.some(cx => Math.abs(x - cx) < 6.5)) continue;
+    for (const side of [-1, 1]) {
+      if (rnd() < .42) continue;
+      const z = riverC(x) + side * (RIVER_HW + rr(2.4, 5.4));
+      if (!laneClear(x, z)) continue;
+      pine(x + rr(-.9, .9), z, rr(.7, 1.3));
+    }
+  }
+
+  // the belt around the arena edge: a line with depth behind it, not a scatter
   const AX2 = 26.5 * XK, AZ2 = AZ_ARENA;
-  for (let i = 0; i < 22; i++) {
-    const a = (i / 22) * Math.PI * 2 + rr(-.05, .05);
+  for (let i = 0; i < 34; i++) {
+    const a = (i / 34) * Math.PI * 2 + rr(-.03, .03);
     const near = Math.sin(a) > .25;             // camera side: keep it low and further out so the near towers stay readable
-    const bx = Math.cos(a) * (AX2 + (near ? rr(7, 13) : rr(4, 11))), bz = Math.sin(a) * (AZ2 + (near ? rr(7, 13) : rr(4, 11)));
-    const n = near ? 1 : 2 + Math.floor(rnd() * 2);
-    for (let j = 0; j < n; j++)
-      pine(bx + rr(-3.2, 3.2), bz + rr(-3.2, 3.2), near ? rr(.9, 1.4) : rr(1.3, 2.2), true);
-    if (rnd() < .4) add('boulder_01', bx + rr(-3, 3), bz + rr(-3, 3), rr(.9, 1.8), rnd() * 6.283, false);
-    if (rnd() < .25) add('dead_tree_trunk_02', bx + rr(-3, 3), bz + rr(-3, 3), rr(.9, 1.3), rnd() * 6.283, false);
+    const bx = Math.cos(a) * (AX2 + (near ? rr(6, 10) : rr(3.5, 7))), bz = Math.sin(a) * (AZ2 + (near ? rr(6, 10) : rr(3.5, 7)));
+    pine(bx, bz, near ? rr(.85, 1.25) : rr(1.15, 2.0), true);
+    if (rnd() < .55) pine(bx + rr(-3, 3), bz + rr(-3, 3), rr(.8, 1.5), true);
+    if (rnd() < .3) add('boulder_01', bx + rr(-3, 3), bz + rr(-3, 3), rr(.9, 1.8), rnd() * 6.283, false);
   }
 
   instanced('pine_sapling_small', pineMats, true);

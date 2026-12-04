@@ -119,7 +119,7 @@ sun.position.set(16, 30, 14); sun.castShadow = true;
 sun.shadow.mapSize.set(Q.has('lowshadow') ? 1024 : 2048, Q.has('lowshadow') ? 1024 : 2048);
 const sc0 = sun.shadow.camera;
 sc0.left = -48; sc0.right = 48; sc0.top = 44; sc0.bottom = -44; sc0.near = 1; sc0.far = 120;
-sun.shadow.bias = -.0008;
+sun.shadow.bias = -.0008; sun.shadow.normalBias = .18;
 scene.add(sun);
 
 const BASE = import.meta.env.BASE_URL || './';
