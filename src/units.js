@@ -268,6 +268,7 @@ export function buildUnit(type, team) {
   if (type === 'thunderbird') { kit(new THREE.ConeGeometry(.5, 1.2, 4), MET(0x7fb6ff, 0x224488, .5), 0, 1.3, 0, Math.PI / 2, 0, 0); body.position.y = 1.6; }
 
   let gm = 1;
+  const UNIT_BOOST = 2.15;
   const CASTERS_ON = new URLSearchParams(location.search).has('casters');   // off by default: blocky toy style clashes with the soldier body, needs a style decision
   const SOLDIER = ['knight', 'lancer', 'bulwark', 'giant', 'reaper', 'bomber', 'goblins', 'shadow', 'archers'].concat(CASTERS_ON ? [] : ['mender', 'wizard', 'frost']);
   // casters use their own CC0 rigs (Vuena blocky pack, one shared skeleton): wizard, frost witch (princess), mender (hero)
@@ -313,7 +314,9 @@ export function buildUnit(type, team) {
   const shadow = new THREE.Mesh(new THREE.CircleGeometry(.5, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: .32, depthWrite: false }));
   shadow.rotation.x = -Math.PI / 2; shadow.position.y = .03; g.add(shadow);
 
-  g.scale.setScalar(s * gm);
+  // characters were reading small on a phone screen: one global boost, tuned against the
+  // camera fit, so every unit type grows together and the relative sizes stay as designed
+  g.scale.setScalar(s * gm * UNIT_BOOST);
   g.userData.fly = !!C.flying;
   g.userData.animT = Math.random() * 6;
   return g;

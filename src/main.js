@@ -6,7 +6,7 @@ import { loadEnv, loadProps, waterAt, dryPoint, riverC, CROSSINGS, CROSS_HW, RIV
 import { createFog, BRUSH } from './fog.js';
 
 const Q = new URLSearchParams(location.search);
-const SPACING = Q.get('spacing') === 'old' ? 1 : (+Q.get('spacing') || (innerWidth / innerHeight < .9 ? 3.4 : 1.34));   // 1.34 widens the field for longer wars
+const SPACING = Q.get('spacing') === 'old' ? 1 : (+Q.get('spacing') || (innerWidth / innerHeight < .9 ? 2.85 : 1.2));   // 1.34 widens the field for longer wars
 const W = 26 * XK, L = 20 * SPACING, ZONE = 2.5, DUR = 180;
 const CAPX = 23 * XK, CAPZ = 13 * SPACING;   // deployable rectangle, scaled with the field
 const NOAI = Q.has('noai');
@@ -697,6 +697,7 @@ function step(dt) {
   if (fogTick <= 0) {
     fogTick = .1;
     const src = [];
+    visionSrc = src;
     for (const o of ents) { if (o.dead || o.team !== 0) continue; src.push({ x: o.x, z: o.z, r: visionOf(o) }); }
     for (const f of FLAMES) src.push({ x: f.x, z: f.z, r: FLAME_R + .5 });
     for (const rv of REVEALS) src.push({ x: rv.x, z: rv.z, r: rv.r });
@@ -736,6 +737,7 @@ function coach(step) {
 }
 window.__coach = coach;
 // ---------- HUD
+let visionSrc = [];
 let deck = DECK.slice().sort(() => Math.random() - .5);
 let hand = deck.splice(0, 4);
 let selected = -1;
@@ -1026,7 +1028,13 @@ function updateBars() {
     b.el.style.left = (sx | 0) + 'px';
     b.el.style.top = ((yBar - thick - gap) | 0) + 'px';
     b.fill.style.width = (frac >= .999 ? 100 : frac < .03 ? 3 : frac * 100).toFixed(1) + '%';
-    if (b.el.style.display !== 'block') b.el.style.display = 'block';
+    // a bar sinks into the smoke with the unit it belongs to: the same density number that
+    // thickens the billboards in front of it fades the bar, so nothing switches on or off
+    const dn = fog.densityAt(e.x, e.z, visionSrc);
+    const vis = 1 - Math.max(0, Math.min(1, (dn - 0.45) / 0.45));
+    b.el.style.opacity = vis.toFixed(2);
+    if (vis < 0.06) { if (b.el.style.display !== 'none') b.el.style.display = 'none'; }
+    else if (b.el.style.display !== 'block') b.el.style.display = 'block';
   }
   for (const r of REVEALS) {
     projectPt(r.x, 3.0, r.z);
