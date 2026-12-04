@@ -34,7 +34,11 @@ function safeRect() {
   return { l: 6, r: innerWidth - 6, t: 64, b: innerHeight - handH - 10 };
 }
 function towerWorldBoxes() {
-  return ents.filter(e => e.tower).map(e => ({ e, box: new THREE.Box3().setFromObject(e.obj) }));
+  return ents.filter(e => e.tower).map(e => {
+    const box = new THREE.Box3().setFromObject(e.obj);
+    if (e.king && e.team === 0) box.min.y = Math.max(box.min.y, 5.0);
+    return { e, box };
+  });
 }
 function projectBox(box) {
   let minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9;
@@ -60,7 +64,8 @@ function fitCamera() {
   const sr = safeRect();
   const boxes = towerWorldBoxes();
   const zmax = +(Q.get('zmax') || 15.5 * SPACING);
-  const groundPts = [[-20, -18.5], [20, -18.5], [-20, zmax], [20, zmax]].map(([x, z]) => new THREE.Vector3(x, 0, z));
+  const AX = 26.5, AZ = L + 1.2;
+  const groundPts = [[-AX, -AZ], [AX, -AZ], [-AX, 0], [AX, 0]].map(([x, z]) => new THREE.Vector3(x, 0, z));
   const place = d => { camera.position.copy(CAM_TARGET).addScaledVector(CAM_DIR, d); camera.lookAt(CAM_TARGET); camera.updateMatrixWorld(); camera.updateProjectionMatrix(); };
   const fits = d => {
     place(d);
