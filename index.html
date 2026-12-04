@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Arena</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:#0b0d12;overflow:hidden;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;color:#fff;touch-action:none}
+  #app{position:fixed;inset:0}
+  canvas{display:block;width:100%;height:100%}
+  #top{position:fixed;top:0;left:0;right:0;display:flex;justify-content:center;gap:10px;padding:8px 10px;pointer-events:none;z-index:5}
+  .pill{background:#111826dd;border:1px solid #2b3648;border-radius:12px;padding:5px 12px;font-weight:700;font-size:15px;letter-spacing:.4px;backdrop-filter:blur(4px)}
+  #score{display:flex;align-items:center;gap:8px}
+  #score .c{display:flex;align-items:center;gap:4px;font-size:15px;font-weight:800}
+  #score .me{color:#6ea8ff}#score .foe{color:#ff6b7a}
+  #hint{position:fixed;left:0;right:0;bottom:132px;text-align:center;font-size:13px;color:#cfd8e6;opacity:.85;pointer-events:none;z-index:4;text-shadow:0 1px 4px #000}
+  #hand{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;align-items:flex-end;gap:8px;padding:8px 10px 10px;z-index:6}
+  .card{position:relative;width:74px;height:96px;border-radius:12px;background:linear-gradient(180deg,#1a2233,#0e1420);border:2px solid #3a4a63;box-shadow:0 6px 16px #000a,inset 0 0 0 1px #ffffff12;cursor:pointer;transition:transform .08s,box-shadow .08s,border-color .08s;overflow:hidden;flex:0 0 auto}
+  .card:before{content:"";position:absolute;inset:0;background:radial-gradient(120% 80% at 50% 0%,var(--c,#4a7bd8)44,transparent 70%);opacity:.55}
+  .card.sel{transform:translateY(-10px);border-color:#ffd34d;box-shadow:0 10px 22px #000b,0 0 0 2px #ffd34d88}
+  .card.off{filter:grayscale(.6) brightness(.62)}
+  .card .cost{position:absolute;top:5px;right:5px;width:22px;height:22px;border-radius:50%;background:radial-gradient(#c07bff,#6a2ecb);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;z-index:2;box-shadow:0 1px 4px #0008}
+  .card .ic{position:absolute;top:22px;left:0;right:0;display:flex;justify-content:center;font-size:30px;line-height:1}
+  .card .ic img.pt{width:54px;height:54px;object-fit:contain;filter:drop-shadow(0 3px 4px #000c)}
+  .card .nm{position:absolute;bottom:4px;left:0;right:0;text-align:center;font-size:10px;font-weight:700;color:#e8eef8;text-shadow:0 1px 3px #000}
+  #manabar{position:fixed;left:0;right:0;bottom:110px;display:flex;justify-content:center;z-index:5;pointer-events:none}
+  #manawrap{width:min(520px,86vw);height:14px;border-radius:8px;background:#0e1420cc;border:1px solid #2b3648;overflow:hidden}
+  #mana{height:100%;width:50%;background:linear-gradient(90deg,#a24bff,#d78bff);transition:width .08s}
+  #msg{position:fixed;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:16px;z-index:20;background:#05070bb8;backdrop-filter:blur(3px)}
+  #msg.on{display:flex}
+  #msg h1{margin:0;font-size:44px;text-shadow:0 4px 18px #000}
+  #msg button{font:inherit;font-size:18px;font-weight:800;padding:12px 28px;border-radius:14px;border:0;background:linear-gradient(#ffd34d,#e0a21a);color:#2a1c00;cursor:pointer;box-shadow:0 8px 20px #000a}
+  #load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0b0d12;z-index:30;font-size:15px;color:#9fb0c8}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="top">
+  <div class="pill" id="timer">3:00</div>
+  <div class="pill" id="score"><span class="me">0</span><span style="opacity:.5">-</span><span class="foe">0</span></div>
+</div>
+<div id="hint">اسحب البطاقة أو اضغط الكارت ثم مكان في ساحة</div>
+<div id="manabar"><div id="manawrap"><div id="mana"></div></div></div>
+<div id="hand"></div>
+<div id="msg"><h1></h1><button id="again">العب تاني</button></div>
+<div id="load">جاري التحميل...</div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
