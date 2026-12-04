@@ -203,9 +203,9 @@ export async function loadEnv(scene, renderer) {
     const g = cv.getContext('2d');
     g.fillStyle = 'rgba(0,0,0,0)'; g.clearRect(0, 0, cw, ch);
     g.filter = 'blur(7px)';
-    g.fillStyle = 'rgba(38,34,22,.42)'; g.fillRect(6, 6, cw - 12, ch - 12);
+    g.fillStyle = 'rgba(30,26,16,.7)'; g.fillRect(6, 6, cw - 12, ch - 12);
     g.globalCompositeOperation = 'destination-out'; g.fillStyle = '#000'; g.fillRect(20, 20, cw - 40, ch - 40);
-    g.globalCompositeOperation = 'source-over'; g.fillStyle = 'rgba(214,200,140,.22)'; g.fillRect(20, 20, cw - 40, ch - 40);
+    g.globalCompositeOperation = 'source-over'; g.fillStyle = 'rgba(214,200,140,.3)'; g.fillRect(20, 20, cw - 40, ch - 40);
     const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
     const edge = new THREE.Mesh(new THREE.PlaneGeometry(AX * 2 + 3, AZ * 2 + 3), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false }));
     edge.rotation.x = -Math.PI / 2; edge.position.y = .02; edge.renderOrder = 1; scene.add(edge);
@@ -222,61 +222,90 @@ export async function loadEnv(scene, renderer) {
   }
 
   // the river: a meandering band across the middle, with a ford on each lane
-  const ribbon = (wHalf, y, mat) => {
-    const g = new THREE.PlaneGeometry(72, wHalf * 2, 72, 1);
+  const ribbon = (wHalf, y, mat, colorFn) => {
+    const g = new THREE.PlaneGeometry(72, wHalf * 2, 72, 8);
     g.rotateX(-Math.PI / 2);
-    const p = g.attributes.position;
-    for (let i = 0; i < p.count; i++) p.setZ(i, p.getZ(i) + riverC(p.getX(i)));
+    const p = g.attributes.position, col = new Float32Array(p.count * 3), cc = new THREE.Color();
+    for (let i = 0; i < p.count; i++) { const zc = p.getZ(i); p.setZ(i, zc + riverC(p.getX(i))); if (colorFn) { colorFn(cc, Math.abs(zc) / wHalf); col.set([cc.r, cc.g, cc.b], i * 3); } }
+    if (colorFn) g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     g.computeVertexNormals();
     const m = new THREE.Mesh(g, mat); m.position.y = y; m.receiveShadow = true; scene.add(m); return m;
   };
-  ribbon(RIVER_HW + 1.7, .028, bankMat);            // sandy banks under and around the water
-  ribbon(RIVER_HW + .55, .055, waterMat);           // the water itself
-  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x9a948a, roughness: .9 });
+  const sandMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
+  const deepMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .15, metalness: .3, transparent: true, opacity: .93 });
+  ribbon(RIVER_HW + 2.4, .028, sandMat, (c, t) => { c.set(0xcdb98a).lerp(new THREE.Color(0x7d7452), Math.pow(Math.max(0, (t - .55) / .45), 1.4)); });     // sandy margin fading into earth
+  ribbon(RIVER_HW + .55, .055, deepMat, (c, t) => { c.set(0x1d4a5c).lerp(new THREE.Color(0x6fa3a8), Math.pow(t, 2.4)); });              // dark deep centre, pale shallow edges
+  // pebbles, rocks and reeds along both banks
+  const pebG = new THREE.IcosahedronGeometry(.18, 0), rockG = new THREE.IcosahedronGeometry(.5, 1), reedG = new THREE.ConeGeometry(.05, 1.1, 4);
+  const pebM = new THREE.MeshStandardMaterial({ color: 0xb4ab98, roughness: 1, flatShading: true }), rockM = new THREE.MeshStandardMaterial({ color: 0x7d786c, roughness: 1, flatShading: true }), reedM = new THREE.MeshStandardMaterial({ color: 0x7c9a3c, roughness: .9, side: THREE.DoubleSide });
+  const pebs = [], rocks = [], reeds = [];
+  const inFord = x => CROSSINGS.some(cx => Math.abs(x - cx) < CROSS_HW + .8);
+  const mm = (x, y, z, sx, sy, sz, ry) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, ry, 0)), new THREE.Vector3(sx, sy, sz));
+  for (let i = 0; i < 260; i++) {
+    const x = rr(-30, 30), side = rnd() < .5 ? -1 : 1, off = RIVER_HW + rr(.2, 2.3);
+    if (inFord(x)) continue;
+    const z = riverC(x) + side * off;
+    pebs.push(mm(x, .1, z, rr(.6, 1.6), rr(.5, 1), rr(.6, 1.6), rnd() * 6));
+    if (i % 9 === 0) rocks.push(mm(x, .15, riverC(x) + side * (RIVER_HW + rr(.9, 2.6)), rr(.7, 1.5), rr(.5, 1.0), rr(.7, 1.5), rnd() * 6));
+    if (i % 4 === 0) for (let k = 0; k < 4; k++) reeds.push(mm(x + rr(-.3, .3), .5, riverC(x) + side * (RIVER_HW + rr(.1, .8)) + rr(-.3, .3), 1, rr(.7, 1.4), 1, rnd() * 6));
+  }
+  for (const [g, mt, L, sh] of [[pebG, pebM, pebs, false], [rockG, rockM, rocks, true], [reedG, reedM, reeds, false]]) {
+    const im = new THREE.InstancedMesh(g, mt, L.length); L.forEach((m, i) => im.setMatrixAt(i, m)); im.castShadow = sh; im.receiveShadow = true; scene.add(im);
+  }
+  // fords: shallow sandy crossings with a lighter, see-through water layer and flat pebbles, not grey discs
+  const fordSand = new THREE.MeshStandardMaterial({ color: 0xc9b98c, roughness: 1 });
+  const fordWater = new THREE.MeshStandardMaterial({ color: 0x8fc0bf, roughness: .2, transparent: true, opacity: .45, depthWrite: false });
+  const flat = [];
   for (const cx of CROSSINGS) {
     const c = riverC(cx);
-    const shallow = new THREE.Mesh(new THREE.PlaneGeometry(CROSS_HW * 2, (RIVER_HW + .8) * 2), bankMat);
-    shallow.rotation.x = -Math.PI / 2; shallow.position.set(cx, .045, c); scene.add(shallow);
-    for (let i = 0; i < 5; i++) {
-      const s = new THREE.Mesh(new THREE.CylinderGeometry(rr(.55, .85), rr(.7, 1.0), .22, 7), stoneMat);
-      s.position.set(cx + rr(-CROSS_HW * .6, CROSS_HW * .6), .1, c - 2.2 + i * 1.1);
-      s.rotation.y = rnd() * 6.283; s.receiveShadow = true; s.castShadow = true; scene.add(s);
-    }
+    const sand = new THREE.Mesh(new THREE.PlaneGeometry(CROSS_HW * 2, (RIVER_HW + 1.4) * 2), fordSand);
+    sand.rotation.x = -Math.PI / 2; sand.position.set(cx, .062, c); scene.add(sand);
+    const sw = new THREE.Mesh(new THREE.PlaneGeometry(CROSS_HW * 2, (RIVER_HW + .5) * 2), fordWater);
+    sw.rotation.x = -Math.PI / 2; sw.position.set(cx, .07, c); sw.renderOrder = 2; scene.add(sw);
+    for (let i = 0; i < 9; i++) flat.push(mm(cx + rr(-CROSS_HW * .8, CROSS_HW * .8), .08, c + rr(-RIVER_HW, RIVER_HW), rr(.8, 1.7), .35, rr(.8, 1.7), rnd() * 6));
   }
+  { const im = new THREE.InstancedMesh(pebG, pebM, flat.length); flat.forEach((m, i) => im.setMatrixAt(i, m)); im.receiveShadow = true; scene.add(im); }
 
-  // pines: the scanned pine model is ~400k triangles, far too heavy to repeat, so
-  // these are low-poly layered pines (about 150 triangles), instanced in one draw call
-  const pineMats = [], pineMatsFar = [];
-  const pineGeo = (() => {
-    const parts = [];
-    const paint = (g, c) => { const n = g.attributes.position.count, a = new Float32Array(n * 3); const col = new THREE.Color(c); for (let i = 0; i < n; i++) { a[i*3] = col.r; a[i*3+1] = col.g; a[i*3+2] = col.b; } g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g; };
-    const trunk = new THREE.CylinderGeometry(.14, .2, 1.1, 6); trunk.translate(0, .55, 0); parts.push(paint(trunk, 0x4a3524));
-    [[1.25, 1.5, 1.0, 0x24472b], [1.0, 1.4, 1.9, 0x2b5733], [.7, 1.3, 2.7, 0x336b3c]].forEach(([r, h, y, c]) => {
-      const cone = new THREE.ConeGeometry(r, h, 7); cone.translate(0, y + h / 2 - .2, 0); parts.push(paint(cone, c));
-    });
-    return mergeGeometries(parts.map(g => g.toNonIndexed()), false);
-  })();
-  const pineMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .95, flatShading: true });
-  const pine = (x, z, s, far) => {
-    const m = new THREE.Matrix4().compose(
-      new THREE.Vector3(x, 0, z),
-      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rnd() * 6.283),
-      new THREE.Vector3(1, 1, 1).multiplyScalar(s * (.9 + rnd() * .4)));
-    (far ? pineMatsFar : pineMats).push(m);
+  // trees: four original low-poly species (broadleaf, tall slender conifer, birch, shrub). Foliage is lumpy jittered blobs, not stacked cones.
+  let ts = 4242; const trnd = () => (ts = (ts * 1664525 + 1013904223) >>> 0) / 4294967296;
+  const paint = (g, c, jit = .08) => { const n = g.attributes.position.count, a = new Float32Array(n * 3); const col = new THREE.Color(c); for (let i = 0; i < n; i++) { const k = 1 + (trnd() - .5) * jit * 2 + (g.attributes.position.getY(i) > 0 ? 0 : 0); a[i*3] = col.r * k; a[i*3+1] = col.g * k; a[i*3+2] = col.b * k; } g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g; };
+  const blob = (r, x, y, z, c, sy = 1) => {
+    const g = new THREE.IcosahedronGeometry(r, 1).toNonIndexed(); const p = g.attributes.position;
+    for (let i = 0; i < p.count; i += 3) { const j = 1 + (trnd() - .5) * .45; for (let k = 0; k < 3; k++) p.setXYZ(i + k, p.getX(i + k) * j, p.getY(i + k) * j * sy, p.getZ(i + k) * j); }
+    g.translate(x, y, z); g.computeVertexNormals(); return paint(g, c, .12);
+  };
+  const trunk = (r, h, lean = 0, c = 0x4a3524) => { const g = new THREE.CylinderGeometry(r * .65, r, h, 6).toNonIndexed(); g.translate(0, h / 2, 0); g.rotateZ(lean); return paint(g, c, .06); };
+  const SPECIES = {
+    oak: () => [trunk(.2, 1.5, .06), blob(1.25, 0, 2.5, 0, 0x3f7a35), blob(.9, .8, 2.1, .3, 0x4a8a3a), blob(.85, -.7, 2.2, -.4, 0x376b30), blob(.75, .1, 3.2, .2, 0x4f8f3f)],
+    fir: () => [trunk(.16, 1.2, 0), blob(.8, 0, 1.7, 0, 0x24472b, 1.1), blob(.62, .06, 2.7, .05, 0x2b5733, 1.35), blob(.45, 0, 3.6, 0, 0x336b3c, 1.6), blob(.24, 0, 4.3, 0, 0x3b7a44, 1.8)],
+    birch: () => [trunk(.1, 2.6, -.05, 0xd8d2c0), blob(.7, .15, 2.9, 0, 0x6f9a3a), blob(.55, -.4, 2.4, .2, 0x64893a), blob(.5, .45, 2.3, -.2, 0x7aa042)],
+    bush: () => [blob(.65, 0, .45, 0, 0x4a7a38, .8), blob(.5, .5, .35, .2, 0x3f6e32, .8), blob(.45, -.45, .3, -.2, 0x56853f, .8)],
+  };
+  const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .95, flatShading: true });
+  const geos = {}, treeMats = {}, treeMatsFar = {};
+  for (const k in SPECIES) { geos[k] = mergeGeometries(SPECIES[k]().map(g => g.index ? g.toNonIndexed() : g), false); treeMats[k] = []; treeMatsFar[k] = []; }
+  const pine = (x, z, s, far, forceKind, y = 0) => {
+    const r = trnd(); const kind = forceKind || (r < .38 ? 'oak' : r < .68 ? 'fir' : r < .85 ? 'birch' : 'bush');
+    const sc = s * (.7 + trnd() * .6);
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler((trnd() - .5) * .1, trnd() * 6.283, (trnd() - .5) * .1));
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(sc * (.85 + trnd() * .3), sc * (.8 + trnd() * .45), sc * (.85 + trnd() * .3)));
+    (far ? treeMatsFar : treeMats)[kind].push(m);
   };
   const instanced = (_model, mats, shadow) => {
-    if (!mats.length) return;
-    const im = new THREE.InstancedMesh(pineGeo, pineMat, mats.length);
-    mats.forEach((m, i) => im.setMatrixAt(i, m));
-    im.instanceMatrix.needsUpdate = true; im.castShadow = shadow; im.receiveShadow = true;
-    scene.add(im);
+    for (const k in geos) {
+      const L = mats[k]; if (!L.length) continue;
+      const im = new THREE.InstancedMesh(geos[k], treeMat, L.length);
+      L.forEach((m, i) => im.setMatrixAt(i, m));
+      im.instanceMatrix.needsUpdate = true; im.castShadow = shadow; im.receiveShadow = true; scene.add(im);
+    }
   };
+  const pineMats = treeMats, pineMatsFar = treeMatsFar;
 
   // dense forest clusters inside the arena (concealment, exported as FORESTS)
   for (const [fx, fz, fr] of FORESTS) {
-    for (let i = 0; i < 22; i++) {
+    for (let i = 0; i < 11; i++) {
       const a = rnd() * 6.283, r = Math.sqrt(rnd()) * fr;
-      pine(fx + Math.cos(a) * r, fz + Math.sin(a) * r, rr(1.1, 1.7));
+      pine(fx + Math.cos(a) * r, fz + Math.sin(a) * r, rr(.9, 1.5));
     }
     for (let i = 0; i < 6; i++) {
       const a = rnd() * 6.283, r = Math.sqrt(rnd()) * fr;
@@ -287,19 +316,42 @@ export async function loadEnv(scene, renderer) {
 
   // natural arena edge: a wild forest-and-rock belt just outside the curb
   const AX2 = 26.5, AZ2 = AZ_ARENA;
-  for (let i = 0; i < 30; i++) {
-    const a = (i / 30) * Math.PI * 2 + rr(-.05, .05);
+  for (let i = 0; i < 22; i++) {
+    const a = (i / 22) * Math.PI * 2 + rr(-.05, .05);
     const near = Math.sin(a) > .25;             // camera side: keep it low and further out so the near towers stay readable
     const bx = Math.cos(a) * (AX2 + (near ? rr(7, 13) : rr(4, 11))), bz = Math.sin(a) * (AZ2 + (near ? rr(7, 13) : rr(4, 11)));
-    const n = near ? 2 : 3 + Math.floor(rnd() * 3);
+    const n = near ? 1 : 2 + Math.floor(rnd() * 2);
     for (let j = 0; j < n; j++)
       pine(bx + rr(-3.2, 3.2), bz + rr(-3.2, 3.2), near ? rr(.9, 1.4) : rr(1.3, 2.2), true);
     if (rnd() < .4) add('boulder_01', bx + rr(-3, 3), bz + rr(-3, 3), rr(.9, 1.8), rnd() * 6.283, false);
     if (rnd() < .25) add('dead_tree_trunk_02', bx + rr(-3, 3), bz + rr(-3, 3), rr(.9, 1.3), rnd() * 6.283, false);
   }
+
+  // valley wall: ground climbs out of frame behind the far towers, treeline on the crest, outside the play area and the fog veil
+  {
+    const RW = 150, RD = 70, z0 = -(AZ_ARENA + 3);
+    const g = new THREE.PlaneGeometry(RW, RD, 60, 28); g.rotateX(-Math.PI / 2);
+    const p = g.attributes.position, col = new Float32Array(p.count * 3), c = new THREE.Color(); const hfn = (x, t) => 62 * Math.pow(t, 1.35) + Math.sin(x * .09 + 1) * 2.4 * t + Math.sin(x * .23) * 1.1 * t;
+    const crest = [];
+    for (let i = 0; i < p.count; i++) {
+      const x = p.getX(i), t = (p.getZ(i) + RD / 2) / RD;   // 0 at the arena side .. 1 far
+      p.setZ(i, z0 - t * RD); p.setY(i, hfn(x, t) * (.4 + Math.min(1, Math.abs(x) / 30) * .8) * 1 + .0);
+      c.set(0x5c7a3c).lerp(new THREE.Color(0x7a6f55), Math.min(1, t * t * 1.4)).multiplyScalar(.85 + Math.sin(x * .7 + t * 9) * .06); col.set([c.r, c.g, c.b], i * 3);
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.computeVertexNormals();
+    const ridgeM = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true })); ridgeM.receiveShadow = true; scene.add(ridgeM);
+    const rm = [], hAt = (x, t) => hfn(x, t) * (.4 + Math.min(1, Math.abs(x) / 30) * .8);
+    for (let i = 0; i < 46; i++) {
+      const x = rr(-70, 70), t = rr(.2, .75), y = hAt(x, t);
+      pine(x, z0 - t * RD, rr(1.2, 2.0), true, undefined, y - .1);
+      if (i % 5 === 0) rm.push(mm(rr(-60, 60), 0, 0, 1, 1, 1, 0));
+    }
+    for (let i = 0; i < 18; i++) { const x = rr(-65, 65), t = rr(.12, .6); rm.push(mm(x, hAt(x, t) + .1, z0 - t * RD, rr(1.5, 3.4), rr(1, 2.2), rr(1.5, 3.4), rnd() * 6)); }
+    const im = new THREE.InstancedMesh(rockG, rockM, rm.length); rm.forEach((m, i) => im.setMatrixAt(i, m)); im.castShadow = true; im.receiveShadow = true; scene.add(im);
+  }
+
   instanced('pine_sapling_small', pineMats, true);
   instanced('pine_sapling_small', pineMatsFar, false);
-
   bakeAll();
   return { ground, count: MODELS.length };
 }
