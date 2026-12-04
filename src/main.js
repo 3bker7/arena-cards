@@ -25,11 +25,12 @@ scene.fog = new THREE.Fog(0x93a9bd, 62, 118);
 
 const camera = new THREE.PerspectiveCamera(46, innerWidth / innerHeight, .5, 240);
 const CAM_TARGET = new THREE.Vector3(0, 0, 1);
-const CAM_DIR = new THREE.Vector3(0, +(Q.get('dir') || '40,16').split(',')[0], +(Q.get('dir') || '40,16').split(',')[1]).normalize();
+// default elevation 38 degrees above the horizontal: three-quarter view, slightly raised
+const CAM_DIR = new THREE.Vector3(0, +(Q.get('dir') || '38,48').split(',')[0], +(Q.get('dir') || '38,48').split(',')[1]).normalize();
 function fitCamera() {
   if (Q.get('cam')) { const [cy, cz, lz] = Q.get('cam').split(',').map(Number); camera.position.set(0, cy, cz); camera.lookAt(0, 0, lz); return; }
   const zmax = +(Q.get('zmax') || 12.5);
-  const pts = [[-20, -18.5, 0], [20, -18.5, 0], [-20, zmax, 0], [20, zmax, 0], [0, zmax, 0], [-18, -16, 9], [18, -16, 9], [0, -16, 11]].map(([x, z, y]) => new THREE.Vector3(x, y || 0, z));
+  const pts = [[-20, -18.5, 0], [20, -18.5, 0], [-20, zmax, 0], [20, zmax, 0], [-18, -16, 9], [18, -16, 9], [0, -16, 11], [-18, 16, 8.5], [18, 16, 8.5], [0, 16, 10.5], [0, 16.6, 0]].map(([x, z, y]) => new THREE.Vector3(x, y || 0, z));
   const handEl0 = document.getElementById('hand');
   const handH = (handEl0 && handEl0.getBoundingClientRect().height) || 110;
   const safeBottom = innerHeight - handH - 10, safeTop = 64;
