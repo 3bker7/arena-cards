@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const MODELS = {};
 export async function loadModels(base) {
@@ -164,35 +165,142 @@ export function buildUnit(type, team) {
   return g;
 }
 
-export function buildTower(team, king) {
+function paint(g, c) {
+  const n = g.attributes.position.count, arr = new Float32Array(n * 3);
+  for (let k = 0; k < n * 3; k += 3) { arr[k] = c.r; arr[k + 1] = c.g; arr[k + 2] = c.b; }
+  g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+  return g;
+}
+const _v = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
+
+// one ring of carved stone blocks at a given height
+function course(out, radius, y, courseH, count, depth, base, tint) {
+  for (let i = 0; i < count; i++) {
+    const a = (i + .5) / count * Math.PI * 2 + (Math.random() - .5) * .06;
+    const w = (2 * Math.PI * radius / count) * (.80 + Math.random() * .17);
+    const h = courseH * (.84 + Math.random() * .14);
+    const d = depth * (.85 + Math.random() * .3);
+    const g = new THREE.BoxGeometry(w, h, d);
+    _e.set((Math.random() - .5) * .035, a, (Math.random() - .5) * .035, 'YXZ');
+    _q.setFromEuler(_e);
+    const rr = radius + (Math.random() - .5) * .05;
+    _v.set(Math.sin(a) * rr, y + (Math.random() - .5) * .02, Math.cos(a) * rr);
+    g.applyMatrix4(new THREE.Matrix4().compose(_v, _q, new THREE.Vector3(1, 1, 1)));
+    const c = base.clone().offsetHSL(0, (Math.random() - .5) * .02, tint + (Math.random() - .5) * .075);
+    out.push(paint(g, c));
+  }
+}
+
+function defender(kind) {
+  const g = new THREE.Group();
+  const skin = M(0xd8a878), dark = M(0x2a2a2e);
+  if (kind === 'archer') {
+    const tunic = M(0x3f6b3a);
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(.17, .21, .58, 8), tunic); torso.position.y = .78;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(.16, 10, 8), skin); head.position.y = 1.16;
+    const hood = new THREE.Mesh(new THREE.ConeGeometry(.2, .32, 8), tunic); hood.position.y = 1.25;
+    const legL = new THREE.Mesh(new THREE.CylinderGeometry(.065, .055, .52, 6), dark); legL.position.set(-.09, .26, 0);
+    const legR = legL.clone(); legR.position.x = .09;
+    const bow = new THREE.Mesh(new THREE.TorusGeometry(.3, .032, 6, 14, Math.PI * 1.2), M(0x6b4a2a));
+    bow.position.set(.24, .88, .1); bow.rotation.set(Math.PI / 2, 0, .5);
+    const string = new THREE.Mesh(new THREE.CylinderGeometry(.012, .012, .56, 4), M(0xe8e2d0));
+    string.position.set(.36, .88, .1); string.rotation.z = .25;
+    const quiver = new THREE.Mesh(new THREE.CylinderGeometry(.075, .075, .5, 8), M(0x5a3a22));
+    quiver.position.set(-.15, .88, -.16); quiver.rotation.z = .35;
+    g.add(torso, head, hood, legL, legR, bow, string, quiver);
+  } else {
+    const robe = new THREE.Mesh(new THREE.ConeGeometry(.32, 1.0, 10), M(0x3a2a5e)); robe.position.y = .5;
+    const shoulders = new THREE.Mesh(new THREE.SphereGeometry(.22, 10, 8), M(0x4a3573)); shoulders.position.y = .96;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(.15, 10, 8), skin); head.position.y = 1.14;
+    const hood = new THREE.Mesh(new THREE.ConeGeometry(.21, .38, 8), M(0x241a3e)); hood.position.y = 1.26;
+    const staff = new THREE.Mesh(new THREE.CylinderGeometry(.035, .035, 1.6, 6), M(0x5a4630)); staff.position.set(.3, .8, 0);
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(.13, 10, 8), new THREE.MeshBasicMaterial({ color: 0x9fd8ff })); orb.position.set(.3, 1.62, 0);
+    const glow = new THREE.PointLight(0x9fd8ff, 1.6, 3.2, 1.6); glow.position.set(.3, 1.62, 0);
+    g.add(robe, shoulders, head, hood, staff, orb, glow);
+  }
+  g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  return g;
+}
+
+export function buildTower(team, king, variant) {
   const g = new THREE.Group(), tc = TEAM[team];
-  const stone = new THREE.MeshStandardMaterial({ color: 0xfffaf0, map: stoneTex, roughness: .9, metalness: .03 });
-  const stoneDark = new THREE.MeshStandardMaterial({ color: 0xd8d0c0, map: stoneTex2, roughness: .95, metalness: .03 });
   const r = king ? 4.2 : 3.0, h = king ? 6.2 : 4.7;
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.14, h, 20), stone);
-  base.userData.stone = true;
-  base.position.y = h / 2; base.castShadow = true; base.receiveShadow = true; g.add(base);
-  for (let i = 0; i < 4; i++) {
-    const band = new THREE.Mesh(new THREE.CylinderGeometry(r * (1.02 + i * .028), r * (1.03 + i * .028), .22, 20), stoneDark);
-    band.position.y = h * (.2 + i * .2); band.receiveShadow = true; g.add(band);
+  const parts = [];
+  const base = new THREE.Color(0x9d968a);
+
+  // dark mortar core the blocks sit proud of, so every joint reads as a recess
+  const core = new THREE.Mesh(new THREE.CylinderGeometry(r * .93, r * 1.02, h, 24), new THREE.MeshStandardMaterial({ color: 0x4d4943, roughness: 1 }));
+  core.position.y = h / 2; core.receiveShadow = true; core.castShadow = true; g.add(core);
+
+  // plinth of big foundation blocks
+  course(parts, r * 1.08, .38, .78, Math.round(r * 5.2), .62, base, -.10);
+  // main shaft: seven courses, each slightly narrower (batter) and darker at the base
+  const courses = king ? 8 : 7;
+  for (let c = 0; c < courses; c++) {
+    const t = c / (courses - 1);
+    const y = .95 + c * ((h - 1.0) / courses) + .5;
+    const rad = r * (1.0 - t * .07);
+    course(parts, rad, y, (h - 1.0) / courses, Math.round(rad * 5.6), .42, base, -.02 - (1 - t) * .05);
   }
-  const top = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.18, r * 1.18, .7, 20), stoneDark);
-  top.userData.stone = true;
-  top.position.y = h + .28; top.castShadow = true; top.receiveShadow = true; g.add(top);
-  for (let i = 0; i < 10; i++) {
-    const a = i / 10 * Math.PI * 2;
-    const m = new THREE.Mesh(new THREE.BoxGeometry(.8, 1.15, .8), stone);
-    m.position.set(Math.cos(a) * r * 1.04, h + 1.1, Math.sin(a) * r * 1.04);
-    m.rotation.y = -a; m.castShadow = true; g.add(m);
+  // corbel brackets under the top ring
+  for (let i = 0; i < 14; i++) {
+    const a = i / 14 * Math.PI * 2;
+    const g2 = new THREE.CylinderGeometry(.16, .3, .62, 4);
+    g2.rotateY(Math.PI / 4); g2.rotateX(Math.PI / 2);
+    _e.set(0, a, 0, 'YXZ'); _q.setFromEuler(_e);
+    _v.set(Math.sin(a) * r * .99, h - .32, Math.cos(a) * r * .99);
+    g2.applyMatrix4(new THREE.Matrix4().compose(_v, _q, new THREE.Vector3(1, 1, 1)));
+    parts.push(paint(g2, base.clone().offsetHSL(0, 0, -.06 + Math.random() * .05)));
   }
-  const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 2.4), new THREE.MeshStandardMaterial({ color: tc, roughness: .8, side: THREE.DoubleSide }));
-  flag.position.set(0, h * .62, r * 1.13); flag.castShadow = true; g.add(flag);
-  const flag2 = flag.clone(); flag2.position.set(0, h * .62, -r * 1.13); g.add(flag2);
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(.07, .07, 3.2, 6), stoneDark);
-  pole.position.set(0, h + 2.2, 0); g.add(pole);
-  const pennant = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.0), new THREE.MeshBasicMaterial({ color: tc, side: THREE.DoubleSide }));
-  pennant.position.set(.85, h + 3.2, 0); g.add(pennant);
-  if (king) { const crown = new THREE.Mesh(new THREE.ConeGeometry(1.6, 1.8, 6), MET(0xffd34d, 0x553300, .6)); crown.position.y = h + 3.9; crown.castShadow = true; g.add(crown); }
+  // top ring
+  course(parts, r * 1.12, h + .18, .52, Math.round(r * 5.8), .5, base, .02);
+
+  // carved merlons: tapered square frustums with chamfered corners, alternating with gaps
+  for (let i = 0; i < 12; i++) {
+    if (i % 2) continue;
+    const a = i / 12 * Math.PI * 2;
+    const g2 = new THREE.CylinderGeometry(.42, .58, 1.25, 4);
+    g2.rotateY(Math.PI / 4);
+    _e.set(0, a, 0, 'YXZ'); _q.setFromEuler(_e);
+    _v.set(Math.sin(a) * r * 1.1, h + 1.0, Math.cos(a) * r * 1.1);
+    g2.applyMatrix4(new THREE.Matrix4().compose(_v, _q, new THREE.Vector3(1, 1, 1)));
+    parts.push(paint(g2, base.clone().offsetHSL(0, 0, .04 + Math.random() * .06)));
+  }
+
+  // arrow slits cut into the shaft
+  const slit = new THREE.MeshStandardMaterial({ color: 0x191713, roughness: 1 });
+  for (const [a, yy] of [[.5, h * .45], [2.6, h * .58], [4.4, h * .38]]) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(.3, king ? 1.3 : 1.0, .5), slit);
+    m.position.set(Math.sin(a) * r * .97, yy, Math.cos(a) * r * .97);
+    m.rotation.y = a; g.add(m);
+    const arch = new THREE.Mesh(new THREE.CylinderGeometry(.15, .15, .5, 8, 1, false, 0, Math.PI), slit);
+    arch.rotation.set(Math.PI / 2, 0, a); arch.position.set(Math.sin(a) * r * .97, yy + (king ? .65 : .5), Math.cos(a) * r * .97);
+    g.add(arch);
+  }
+
+  const stoneMesh = new THREE.Mesh(mergeGeometries(parts, false), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .95, metalness: .02 }));
+  stoneMesh.castShadow = true; stoneMesh.receiveShadow = true; g.add(stoneMesh);
+
+  // team banner and pennant
+  const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 2.2), new THREE.MeshStandardMaterial({ color: tc, roughness: .85, side: THREE.DoubleSide }));
+  flag.position.set(0, h * .55, r * 1.18); flag.castShadow = true; g.add(flag);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(.06, .06, 2.8, 6), new THREE.MeshStandardMaterial({ color: 0x2e2a25, roughness: 1 }));
+  pole.position.set(0, h + 2.0, 0); g.add(pole);
+  const pennant = new THREE.Mesh(new THREE.PlaneGeometry(1.5, .9), new THREE.MeshBasicMaterial({ color: tc, side: THREE.DoubleSide }));
+  pennant.position.set(.75, h + 2.9, 0); g.add(pennant);
+  if (king) { const crown = new THREE.Mesh(new THREE.ConeGeometry(1.5, 1.7, 6), MET(0xffd34d, 0x553300, .6)); crown.position.y = h + 3.6; crown.castShadow = true; g.add(crown); }
+  // defenders standing on the platform, silhouettes readable at the game camera
+  if (variant) {
+    const n = 3;
+    for (let i = 0; i < n; i++) {
+      const a = (i - 1) * .5 + (variant === 'archer' ? .35 : -.35);
+      const f = defender(variant);
+      f.position.set(Math.sin(a) * r * .52, h + .46, Math.cos(a) * r * .52);
+      f.rotation.y = a + Math.PI;
+      f.scale.setScalar(1.15);
+      g.add(f);
+    }
+  }
   g.userData.flag = flag; g.userData.h = h;
   return g;
 }

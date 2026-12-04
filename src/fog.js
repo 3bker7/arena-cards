@@ -51,9 +51,9 @@ export function createFog(scene, W, L) {
   scene.add(plane);
 
   // brush patches: darker, softer ground so the player can see where concealment is
-  const brushTex = softCircle(128, .18, 'rgba(26,44,24,ALPHA)');
+  const brushTex = softCircle(128, .04, 'rgba(30,48,28,ALPHA)');
   for (const [x, z, r] of BRUSH) {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(r * 2.3, r * 2.3), new THREE.MeshBasicMaterial({ map: brushTex, transparent: true, depthWrite: false, opacity: .9 }));
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(r * 2.3, r * 2.3), new THREE.MeshBasicMaterial({ map: brushTex, transparent: true, depthWrite: false, opacity: .34 }));
     m.rotation.x = -Math.PI / 2; m.position.set(x, .07, z); scene.add(m);
   }
 

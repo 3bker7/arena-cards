@@ -21,32 +21,62 @@ document.getElementById('app').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x93a9bd);
-scene.fog = new THREE.Fog(0x93a9bd, 62, 118);
+scene.fog = new THREE.Fog(0xa9bdd2, 170, 340);
 
-const camera = new THREE.PerspectiveCamera(46, innerWidth / innerHeight, .5, 240);
+const camera = new THREE.PerspectiveCamera(46, innerWidth / innerHeight, .5, 500);
 const CAM_TARGET = new THREE.Vector3(0, 0, 1);
 // default elevation 38 degrees above the horizontal: three-quarter view, slightly raised
 const CAM_DIR = new THREE.Vector3(0, +(Q.get('dir') || '38,48').split(',')[0], +(Q.get('dir') || '38,48').split(',')[1]).normalize();
+function safeRect() {
+  const handEl = document.getElementById('hand');
+  const handH = (handEl && handEl.getBoundingClientRect().height) || 110;
+  return { l: 6, r: innerWidth - 6, t: 64, b: innerHeight - handH - 10 };
+}
+function towerWorldBoxes() {
+  return ents.filter(e => e.tower).map(e => ({ e, box: new THREE.Box3().setFromObject(e.obj) }));
+}
+function projectBox(box) {
+  let minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9;
+  for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
+    const v = new THREE.Vector3(x, y, z).project(camera);
+    const sx = (v.x + 1) / 2 * innerWidth, sy = (1 - v.y) / 2 * innerHeight;
+    if (sx < minx) minx = sx; if (sx > maxx) maxx = sx; if (sy < miny) miny = sy; if (sy > maxy) maxy = sy;
+  }
+  return { minx, maxx, miny, maxy };
+}
+function fitCheck() {
+  const sr = safeRect();
+  return towerWorldBoxes().map(({ e, box }) => {
+    const b = projectBox(box);
+    return { x: e.x, z: e.z, king: e.king, team: e.team,
+      px: [Math.round(b.minx), Math.round(b.maxx), Math.round(b.miny), Math.round(b.maxy)],
+      inside: b.minx >= sr.l && b.maxx <= sr.r && b.miny >= sr.t && b.maxy <= sr.b };
+  });
+}
 function fitCamera() {
+  camera.fov = (innerWidth / innerHeight) < .9 ? 60 : 46; camera.updateProjectionMatrix();
   if (Q.get('cam')) { const [cy, cz, lz] = Q.get('cam').split(',').map(Number); camera.position.set(0, cy, cz); camera.lookAt(0, 0, lz); return; }
+  const sr = safeRect();
+  const boxes = towerWorldBoxes();
   const zmax = +(Q.get('zmax') || 12.5);
-  const pts = [[-20, -18.5, 0], [20, -18.5, 0], [-20, zmax, 0], [20, zmax, 0], [-18, -16, 9], [18, -16, 9], [0, -16, 11], [-18, 16, 8.5], [18, 16, 8.5], [0, 16, 10.5], [0, 16.6, 0]].map(([x, z, y]) => new THREE.Vector3(x, y || 0, z));
-  const handEl0 = document.getElementById('hand');
-  const handH = (handEl0 && handEl0.getBoundingClientRect().height) || 110;
-  const safeBottom = innerHeight - handH - 10, safeTop = 64;
+  const groundPts = [[-20, -18.5], [20, -18.5], [-20, zmax], [20, zmax]].map(([x, z]) => new THREE.Vector3(x, 0, z));
   const place = d => { camera.position.copy(CAM_TARGET).addScaledVector(CAM_DIR, d); camera.lookAt(CAM_TARGET); camera.updateMatrixWorld(); camera.updateProjectionMatrix(); };
   const fits = d => {
     place(d);
-    for (const p of pts) {
+    for (const { box } of boxes) {
+      const b = projectBox(box);
+      if (b.minx < sr.l || b.maxx > sr.r || b.miny < sr.t || b.maxy > sr.b) return false;
+    }
+    for (const p of groundPts) {
       const v = p.clone().project(camera);
       const sx = (v.x + 1) / 2 * innerWidth, sy = (1 - v.y) / 2 * innerHeight;
-      if (sx < 6 || sx > innerWidth - 6 || sy < safeTop || sy > safeBottom) return false;
+      if (sx < sr.l || sx > sr.r || sy < sr.t || sy > sr.b) return false;
     }
     return true;
   };
-  let lo = 18, hi = 110;
+  let lo = 16, hi = 200;
   if (!fits(hi)) { place(hi); return; }
-  for (let i = 0; i < 24; i++) { const mid = (lo + hi) / 2; if (fits(mid)) hi = mid; else lo = mid; }
+  for (let i = 0; i < 26; i++) { const mid = (lo + hi) / 2; if (fits(mid)) hi = mid; else lo = mid; }
   place(hi);
 }
 
@@ -104,15 +134,18 @@ function updateFlames(dt) {
 const ents = [];
 let mana = [10, 10], crowns = [0, 0], time = 0, over = false, winner = -1;
 
-function towerAt(team, king) {
+function towerAt(team, king, side = 1) {
+  const x0 = king ? 0 : side * 18;
+  const z0 = (team === 0 ? 1 : -1) * (king ? 16 : 12.5);
+  const variant = king ? null : (team === 0 ? (side > 0 ? 'archer' : 'mage') : null);
   const e = {
-    tower: true, king, team, x: king ? 0 : (team === 0 ? 1 : -1) * 18, z: (team === 0 ? 1 : -1) * (king ? 16 : 12.5),
+    tower: true, king, side, team, x: x0, z: z0,
     hp: king ? 2600 : 1500, maxhp: king ? 2600 : 1500, r: king ? 4.2 : 3.0, cd: 0, dead: false,
-    obj: buildTower(team, king)
+    obj: buildTower(team, king, variant)
   };
   e.obj.position.set(e.x, 0, e.z); scene.add(e.obj); ents.push(e); return e;
 }
-for (const t of [0, 1]) { towerAt(t, false); towerAt(t, false); towerAt(t, true); }
+for (const t of [0, 1]) { towerAt(t, false, -1); towerAt(t, false, 1); towerAt(t, true); }
 
 function spawnUnit(type, team, x, z, delay = 0) {
   const C = CARDS[type];
@@ -468,14 +501,14 @@ Promise.all([envReady, modelsReady]).finally(() => {
 
 window.__game = { ents, mana, state: () => ({ over, crowns, t: time, winner }) };
 window.__dbg = {
-  play, aiStep,
+  play, aiStep, fitCheck,
   get ents() { return ents; }, get mana() { return mana; }, get hand() { return hand; }, get time() { return time; }, get over() { return over; },
   get flames() { return FLAMES; }, get flameReady() { return flameReady; }, placeFlame(x, z) { placeFlame(x, z); flameReady = 0; flameT = FLAME_CHARGE; },
   advance(n) { for (let i = 0; i < n; i++) { if (over) break; step(1 / 30); } },
   reset() {
     for (const e of ents) { if (e.obj && e.obj.parent) scene.remove(e.obj); }
     ents.length = 0;
-    for (const t of [0, 1]) { towerAt(t, false); towerAt(t, false); towerAt(t, true); }
+    for (const t of [0, 1]) { towerAt(t, false, -1); towerAt(t, false, 1); towerAt(t, true); }
     for (const f of FLAMES) scene.remove(f.grp); FLAMES.length = 0;
     mana = [10, 10]; crowns = [0, 0]; time = 0; over = false; winner = -1;
     deck = DECK.slice().sort(() => Math.random() - .5); hand = deck.splice(0, 4);

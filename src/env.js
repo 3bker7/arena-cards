@@ -31,12 +31,12 @@ export async function loadEnv(scene, renderer) {
     tl.loadAsync(`${BASE}tex/rocky_terrain_02_nor_gl.jpg`).catch(() => null),
     tl.loadAsync(`${BASE}tex/rocky_terrain_02_Rough.jpg`).catch(() => null),
   ]);
-  for (const t of [diff, nor, rough]) if (t) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(7, 6); t.anisotropy = 4; if (t.colorSpace !== undefined) t.colorSpace = THREE.SRGBColorSpace; }
+  for (const t of [diff, nor, rough]) if (t) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(18, 18); t.anisotropy = 4; if (t.colorSpace !== undefined) t.colorSpace = THREE.SRGBColorSpace; }
   const gmat = new THREE.MeshStandardMaterial({
     map: diff || null, normalMap: nor || null, roughnessMap: rough || null,
     color: diff ? 0xd8d2ae : 0x7a8a5e, roughness: .95, metalness: 0
   });
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(160, 130, 1, 1), gmat);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(420, 420, 1, 1), gmat);
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
 
   // a worn dirt path down the middle
@@ -45,12 +45,12 @@ export async function loadEnv(scene, renderer) {
   // dress the towers in the same stone
   // towers keep their plain stone material: the ground texture turned them olive
   scene.background = new THREE.Color(0xa9bdd2);
-  scene.fog = new THREE.Fog(0xa9bdd2, 70, 130);
+  scene.fog = new THREE.Fog(0xa9bdd2, 170, 340);
 
   // sky dome
   const sky = new THREE.Mesh(new THREE.SphereGeometry(150, 24, 16), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false,
-    uniforms: { top: { value: new THREE.Color(0x7d9ec4) }, bot: { value: new THREE.Color(0xd9cdb4) } },
+    uniforms: { top: { value: new THREE.Color(0x6f93bb) }, bot: { value: new THREE.Color(0xa9bdd2) } },
     vertexShader: 'varying float h; void main(){ h = normalize(position).y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
     fragmentShader: 'uniform vec3 top; uniform vec3 bot; varying float h; void main(){ gl_FragColor = vec4(mix(bot, top, clamp(h*1.35+0.18,0.0,1.0)), 1.0); }'
   }));
@@ -87,6 +87,15 @@ export async function loadEnv(scene, renderer) {
   place('fern_02', 20, .8, 1.5, false);
   place('wooden_barrels_01', 6, .9, 1.2, true);
   place('modular_fort_01', 6, .9, 1.3, true);
+
+  // brush patches: real shrubs and ferns where concealment happens
+  const BRUSH = [[13, -0.5, 4.6], [-5, 10.5, 3.4], [5, -10.5, 3.4], [-14, 11, 3.0], [14, -11, 3.0]];
+  for (const [bx, bz, br] of BRUSH) {
+    for (let i = 0; i < 9; i++) {
+      const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * br * .92;
+      add(rnd() < .55 ? 'shrub_01' : 'fern_02', bx + Math.cos(a) * r, bz + Math.sin(a) * r, rr(1.05, 1.9), rnd() * 6.283, false);
+    }
+  }
 
   // lake in the corner, matching the design record
   const lake = new THREE.Mesh(new THREE.CircleGeometry(3.6, 40), new THREE.MeshStandardMaterial({ color: 0x3f5f6e, roughness: .18, metalness: .35, transparent: true, opacity: .92 }));
