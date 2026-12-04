@@ -110,7 +110,7 @@ export function buildUnit(type, team) {
     kit(new THREE.PlaneGeometry(.42, .26), new THREE.MeshBasicMaterial({ color: 0xffd24a, side: THREE.DoubleSide }), .5, 2.02, .62);
   }
   if (type === 'mender') { kit(new THREE.BoxGeometry(.38, .1, .1), GLOW(0x7dffb0), .48, 1.5, .32); kit(new THREE.BoxGeometry(.1, .38, .1), GLOW(0x7dffb0), .48, 1.5, .32); }
-  if (type === 'bulwark') { kit(new THREE.BoxGeometry(.15, 1.05, .8), MET(0x8a8a96, 0x223344, .15), -.52, 1.12, .26); kit(new THREE.ConeGeometry(.23, .32, 6), MET(0x8a8a96), -.52, 1.78, .26); }
+  if (type === 'bulwark') { kit(new THREE.BoxGeometry(.1, .8, .55), MET(0x8a8a96, 0x223344, .15), -.45, 1.1, .2); kit(new THREE.ConeGeometry(.17, .24, 6), MET(0x8a8a96), -.45, 1.62, .2); }
   if (type === 'bomber') { kit(new THREE.SphereGeometry(.25, 12, 10), MET(0x2a2a2e, 0x552200, .3), .5, 1.02, .34); kit(new THREE.CylinderGeometry(.02, .02, .22, 6), MET(0x6a4a2a), .5, 1.3, .34); }
   if (type === 'frost') {
     kit(new THREE.CylinderGeometry(.035, .045, 1.95, 8), MET(0xbfe9ff, 0x2a6a8a, .4), .48, 1.3, .1);
@@ -124,12 +124,13 @@ export function buildUnit(type, team) {
   }
   if (type === 'wizard') { kit(new THREE.SphereGeometry(.15, 12, 12), GLOW(0xff7cf5), .45, 1.16, .3); kit(new THREE.ConeGeometry(.3, .5, 8), M(0x6a2ecb), 0, 1.92, 0); }
   if (type === 'knight') { kit(new THREE.CylinderGeometry(.2, .22, .22, 10), MET(0xdfe8ff, 0x335577, .5), 0, 1.78, 0); kit(new THREE.BoxGeometry(.07, 1.0, .1), MET(0xdfe8ff, 0x335577, .5), .42, 1.0, .3); }
-  if (type === 'giant') { kit(new THREE.BoxGeometry(.5, .3, .5), MET(0xb08a60), 0, 1.85, 0); }
+  if (type === 'giant') { kit(new THREE.BoxGeometry(.7, .18, .38), MET(0xb08a60), 0, 1.5, -.05); }  // shoulder yoke, sits on the soldier's shoulders
   if (type === 'archers') { kit(new THREE.TorusGeometry(.36, .03, 6, 16, Math.PI), MET(0x7a4a22), .42, 1.1, .32, 0, Math.PI / 2, Math.PI / 2); }
   if (type === 'thunderbird') { kit(new THREE.ConeGeometry(.5, 1.2, 4), MET(0x7fb6ff, 0x224488, .5), 0, 1.3, 0, Math.PI / 2, 0, 0); body.position.y = 1.6; }
 
   let gm = 1;
-  const src = null && (type === 'thunderbird' ? MODELS.Parrot : MODELS.Soldier); // rig disabled: skinned bbox breaks scaling
+  const SOLDIER = ['knight', 'lancer', 'bulwark', 'giant', 'reaper', 'bomber', 'goblins', 'shadow', 'mender'];
+  const src = type === 'thunderbird' ? MODELS.Parrot : (SOLDIER.includes(type) ? MODELS.Soldier : null);
   if (src) {
     body.traverse(o => { if (o.isMesh && o.userData.proc) o.visible = false; });
     const model = SkeletonUtils.clone(src.scene);
@@ -140,10 +141,13 @@ export function buildUnit(type, team) {
         if (o.material.color) o.material.color.multiply(tint).multiplyScalar(1.5);
       }
     });
-    const bb = new THREE.Box3().setFromObject(model), sz = new THREE.Vector3(); bb.getSize(sz);
-    const targetH = type === 'thunderbird' ? 1.2 : 2.4;
-    const kk = targetH / (sz.y || 1);
+    model.updateMatrixWorld(true);
+    const bb = new THREE.Box3().setFromObject(model, true), sz = new THREE.Vector3(); bb.getSize(sz);   // precise: from the skinned vertices
+    const targetH = type === 'thunderbird' ? 1.2 : 1.95;
+    const kk = sz.y > .01 && isFinite(sz.y) ? targetH / sz.y : 1;
     model.scale.multiplyScalar(kk);
+    if (type !== 'thunderbird') model.position.y = -bb.min.y * kk;
+    window.__soldierBox = [sz.x, sz.y, sz.z, kk];
     if (type === 'thunderbird') { model.rotation.y = Math.PI; body.position.y = 2.2; }
     body.add(model);
     const mixer = new THREE.AnimationMixer(model), acts = {};

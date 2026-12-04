@@ -12,7 +12,7 @@ const NOAI = Q.has('noai');
 
 // ---------- renderer / scene
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: new URLSearchParams(location.search).has('shot') });
-renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, new URLSearchParams(location.search).has('hipx') ? 2 : 1.5));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = !Q.has('noshadow');
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -673,11 +673,14 @@ function startMatch() {
 // ---------- loop
 const clock = new THREE.Clock();
 function frame() {
-  const dt = Math.min(.05, clock.getDelta());
+  const dt0 = clock.getDelta(), dt = Math.min(.05, dt0);
   if (started) step(dt);
   renderer.render(scene, camera);
+  if (fpsEl) { fpsN++; fpsT += dt0; if (fpsT >= .5) { fpsEl.textContent = Math.round(fpsN / fpsT) + ' fps  ' + renderer.info.render.calls + ' calls  ' + Math.round(renderer.info.render.triangles / 1000) + 'k tris'; fpsN = 0; fpsT = 0; } }
   requestAnimationFrame(frame);
 }
+let fpsEl = null, fpsN = 0, fpsT = 0;
+if (new URLSearchParams(location.search).has('fps')) { fpsEl = document.createElement('div'); fpsEl.style.cssText = 'position:fixed;left:6px;top:6px;z-index:99;font:12px monospace;color:#9f9;background:#000a;padding:3px 6px;border-radius:4px;pointer-events:none'; document.body.appendChild(fpsEl); }
 renderHand(); updHUD();
 buildDeckScreen();
 if (started) startMatch(); else { const d = document.getElementById('deck'); if (d) d.classList.add('on'); }
