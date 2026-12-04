@@ -133,6 +133,101 @@ export async function loadEnv(scene, renderer) {
   });
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(420, 420, 1, 1), gmat);
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
+  // ---- arena ground colour, painted once into a canvas: no subdivision, no extra normals, no shadow geometry
+  const AXW = 26.5 * XK, AZW = AZ_ARENA + 1.5;
+  const groundCanvas = (() => {
+    const S = 1024, cv = document.createElement('canvas'); cv.width = cv.height = S;
+    const g = cv.getContext('2d');
+    const px = (x) => (x / AXW * .5 + .5) * S, pz = (z) => (z / AZW * .5 + .5) * S;
+    const ux = S / (AXW * 2), uz = S / (AZW * 2);
+    if (diff && diff.image) { const pat = g.createPattern(diff.image, 'repeat'); g.fillStyle = pat; g.fillRect(0, 0, S, S); }
+    else { g.fillStyle = '#8d9a5f'; g.fillRect(0, 0, S, S); }
+    g.fillStyle = 'rgba(92,108,62,.6)'; g.fillRect(0, 0, S, S);
+    const blob = (x, z, rx, rz, col, a) => {
+      const R = Math.max(rx * ux, rz * uz);
+      const gr = g.createRadialGradient(px(x), pz(z), 0, px(x), pz(z), R);
+      gr.addColorStop(0, col.replace('ALPHA', a)); gr.addColorStop(1, col.replace('ALPHA', 0));
+      g.fillStyle = gr; g.save(); g.translate(px(x), pz(z)); g.scale(1, (rz * uz) / R); g.translate(-px(x), -pz(z));
+      g.beginPath(); g.arc(px(x), pz(z), R, 0, 6.284); g.fill(); g.restore();
+    };
+    for (let i = 0; i < 260; i++) {
+      const x = rr(-AXW, AXW), z = rr(-AZW, AZW), r = rr(1.5, 5.5);
+      const k = rnd();
+      blob(x, z, r, r * rr(.6, 1.2), k < .45 ? 'rgba(120,142,74,ALPHA)' : k < .78 ? 'rgba(150,150,96,ALPHA)' : 'rgba(96,104,60,ALPHA)', .5);
+    }
+    for (let i = 0; i < 40; i++) blob(rr(-AXW, AXW), rr(-AZW, AZW), rr(2, 6), rr(2, 6), 'rgba(146,132,96,ALPHA)', .35);
+    for (let x = -AXW; x <= AXW; x += .7) {
+      const cz = riverC(x);
+      for (const side of [-1, 1]) {
+        const z = cz + side * (RIVER_HW + rr(.4, 2.2));
+        blob(x, z, rr(.7, 1.6), rr(.5, 1.2), 'rgba(178,172,152,ALPHA)', .55);
+        if (rnd() < .5) blob(x, z + side * rr(.8, 2.2), rr(.8, 1.8), rr(.6, 1.4), 'rgba(150,140,112,ALPHA)', .4);
+      }
+    }
+    for (const cx of CROSSINGS) {
+      const wHalf = 2.1;
+      const gr = g.createLinearGradient(px(cx - wHalf), 0, px(cx + wHalf), 0);
+      gr.addColorStop(0, 'rgba(126,104,72,0)'); gr.addColorStop(.35, 'rgba(126,104,72,.5)');
+      gr.addColorStop(.5, 'rgba(116,94,64,.62)'); gr.addColorStop(.65, 'rgba(126,104,72,.5)'); gr.addColorStop(1, 'rgba(126,104,72,0)');
+      g.fillStyle = gr; g.fillRect(px(cx - wHalf), 0, px(cx + wHalf) - px(cx - wHalf), S);
+      for (let i = 0; i < 90; i++) {
+        const x = cx + rr(-wHalf, wHalf), z = rr(-AZW, AZW);
+        blob(x, z, rr(.25, .8), rr(.2, .7), 'rgba(96,78,52,ALPHA)', .5);
+      }
+      for (let i = 0; i < 26; i++) blob(cx + rr(-wHalf * 1.5, wHalf * 1.5), rr(-AZW, AZW), rr(.4, 1.2), rr(.3, .9), 'rgba(160,142,104,ALPHA)', .3);
+    }
+    for (const cx of CROSSINGS) blob(cx, riverC(cx), 5.5, 4.2, 'rgba(126,104,72,ALPHA)', .45);
+    blob(0, 0, 9, 7, 'rgba(126,104,72,ALPHA)', .3);
+    g.globalCompositeOperation = 'destination-out';
+    const fade = (x0, y0, x1, y1, bx, by, bw, bh) => { const gr = g.createLinearGradient(x0, y0, x1, y1); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,1)'); g.fillStyle = gr; g.fillRect(bx, by, bw, bh); };
+    fade(0, 0, 0, S * .22, 0, 0, S, S * .22);
+    fade(0, S, 0, S * .78, 0, S * .78, S, S * .22);
+    fade(0, 0, S * .2, 0, 0, 0, S * .2, S);
+    fade(S, 0, S * .8, 0, S * .8, 0, S * .2, S);
+    g.globalCompositeOperation = 'source-over';
+    const t = new THREE.CanvasTexture(cv);
+    t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; t.needsUpdate = true;
+    return t;
+  })();
+  const arenaGround = new THREE.Mesh(new THREE.PlaneGeometry(AXW * 2, AZW * 2),
+    new THREE.MeshStandardMaterial({ map: groundCanvas, transparent: true, roughness: .95, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
+  arenaGround.rotation.x = -Math.PI / 2; arenaGround.position.y = .012; arenaGround.receiveShadow = true; scene.add(arenaGround);
+
+  const broadCanvas = (() => {
+    const S = 256, cv = document.createElement('canvas'); cv.width = cv.height = S;
+    const g = cv.getContext('2d');
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, S, S);
+    for (let i = 0; i < 90; i++) {
+      const x = rr(0, S), y = rr(0, S), r = rr(20, 70);
+      const gr = g.createRadialGradient(x, y, 0, x, y, r);
+      const v = Math.round(rr(206, 250));
+      gr.addColorStop(0, `rgba(${v},${v},${v},.55)`); gr.addColorStop(1, `rgba(${v},${v},${v},0)`);
+      g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 6.284); g.fill();
+    }
+    const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(3, 3); t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  })();
+  const broad = new THREE.Mesh(new THREE.PlaneGeometry(420, 420),
+    new THREE.MeshBasicMaterial({ map: broadCanvas, transparent: true, opacity: .55, blending: THREE.MultiplyBlending, depthWrite: false }));
+  broad.rotation.x = -Math.PI / 2; broad.position.y = .006; scene.add(broad);
+
+  {
+    const moundG = new THREE.SphereGeometry(1, 10, 6), mounds = [];
+    for (let i = 0; i < 16; i++) {
+      const x = rr(-24 * XK, 24 * XK), z = rr(-AZ_ARENA * .85, AZ_ARENA * .85);
+      if (waterAt(x, z)) continue;
+      let laneD = 99; for (const cx of CROSSINGS) laneD = Math.min(laneD, Math.abs(x - cx));
+      if (laneD < 4.2) continue;
+      let towerD = 99; for (const [tx, tz] of TOWERS) towerD = Math.min(towerD, Math.hypot(x - tx, z - tz));
+      if (towerD < 6) continue;
+      mounds.push(new THREE.Matrix4().compose(new THREE.Vector3(x, -.14, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, rnd() * 6.283, 0)), new THREE.Vector3(rr(1.6, 3.4), rr(.10, .22), rr(1.6, 3.4))));
+    }
+    const mm2 = new THREE.MeshStandardMaterial({ color: 0x8d9a5f, roughness: 1 });
+    const im = new THREE.InstancedMesh(moundG, mm2, mounds.length);
+    mounds.forEach((m, i) => im.setMatrixAt(i, m));
+    im.receiveShadow = true; scene.add(im);
+  }
+
 
   // ground cover: grass tufts and small stones, instanced, kept off the lane centres
   {
@@ -312,16 +407,15 @@ export async function loadEnv(scene, renderer) {
   let ts = 4242; const trnd = () => (ts = (ts * 1664525 + 1013904223) >>> 0) / 4294967296;
   const paint = (g, c, jit = .08) => { const n = g.attributes.position.count, a = new Float32Array(n * 3); const col = new THREE.Color(c); for (let i = 0; i < n; i++) { const k = 1 + (trnd() - .5) * jit * 2; a[i*3] = col.r * k; a[i*3+1] = col.g * k; a[i*3+2] = col.b * k; } g.setAttribute('color', new THREE.BufferAttribute(a, 3)); return g; };
   const blob = (r, x, y, z, c, sy = 1) => {
-    const g = new THREE.IcosahedronGeometry(r, 1).toNonIndexed(); const p = g.attributes.position;
+    const g = new THREE.IcosahedronGeometry(r, 0).toNonIndexed(); const p = g.attributes.position;
     for (let i = 0; i < p.count; i += 3) { const j = 1 + (trnd() - .5) * .5; for (let k = 0; k < 3; k++) p.setXYZ(i + k, p.getX(i + k) * j, p.getY(i + k) * j * sy, p.getZ(i + k) * j); }
     g.translate(x, y, z); g.computeVertexNormals(); return paint(g, c, .12);
   };
   // two tapering segments with a flare at the base, so the trunk reads as wood and not as a cone
   const trunk = (r, h, lean = 0, c = 0x4a3524) => {
-    const flare = new THREE.CylinderGeometry(r * .95, r * 1.5, h * .16, 7).toNonIndexed(); flare.translate(0, h * .08, 0);
-    const lower = new THREE.CylinderGeometry(r * .72, r * .95, h * .5, 7).toNonIndexed(); lower.translate(r * lean * .15, h * .33, 0);
-    const upper = new THREE.CylinderGeometry(r * .42, r * .72, h * .42, 6).toNonIndexed(); upper.translate(r * lean * .55, h * .78, 0);
-    return [paint(flare, c, .05), paint(lower, c, .05), paint(upper, c, .05)];
+    const flare = new THREE.CylinderGeometry(r * .95, r * 1.5, h * .18, 6).toNonIndexed(); flare.translate(0, h * .09, 0);
+    const upper = new THREE.CylinderGeometry(r * .45, r * .95, h * .84, 6).toNonIndexed(); upper.translate(r * lean * .3, h * .56, 0);
+    return [paint(flare, c, .05), paint(upper, c, .05)];
   };
   const branch = (len, rad, ang, tilt, y, c) => {
     const g = new THREE.CylinderGeometry(rad * .3, rad, len, 5).toNonIndexed();
@@ -356,13 +450,19 @@ export async function loadEnv(scene, renderer) {
     if (waterAt(x, z)) return false;
     return true;
   };
+  const TREE_SCALE = .58;   // half size, many more of them: canopy mass instead of chunky props
   const pine = (x, z, s, far, forceKind, y = 0) => {
     const r = trnd();
     const kind = forceKind || (r < .32 ? 'oak' : r < .6 ? 'fir' : r < .74 ? 'birch' : r < .82 ? 'dead' : 'bush');
-    const sc = s * (.62 + trnd() * trnd() * .9 + trnd() * .45);
+    const hk = Math.pow(trnd(), 2.4);                      // mostly short and mid, a few emergents
+    const sc = s * TREE_SCALE * (.55 + hk * 1.5 + trnd() * .3);
     const q = new THREE.Quaternion().setFromEuler(new THREE.Euler((trnd() - .5) * .08, trnd() * 6.283, (trnd() - .5) * .08));
     const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(sc * (.88 + trnd() * .24), sc * (.82 + trnd() * .5), sc * (.88 + trnd() * .24)));
     (far ? treeMatsFar : treeMats)[kind].push(m);
+    if (kind !== 'bush' && trnd() < .5) {                    // understory: growth at the base, not bare ground
+      const a2 = trnd() * 6.283, r2 = sc * (.5 + trnd() * 1.1);
+      pine(x + Math.cos(a2) * r2, z + Math.sin(a2) * r2, s * .42, far, 'bush', y);
+    }
   };
   const instanced = (_model, mats, shadow) => {
     const cc = new THREE.Color();
@@ -379,7 +479,7 @@ export async function loadEnv(scene, renderer) {
 
   // groves: deliberate clusters, each with a few outliers, instead of an even sprinkle
   const groves = FORESTS.map(([x, z, r]) => [x, z, r]);
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 8; i++) {
     for (let k = 0; k < 40; k++) {
       const gx = rr(-25 * XK, 25 * XK), gz = rr(-AZ_ARENA * .78, AZ_ARENA * .78);
       if (!laneClear(gx, gz) || Math.abs(gx) < 9) continue;
@@ -387,15 +487,15 @@ export async function loadEnv(scene, renderer) {
     }
   }
   for (const [gx, gz, gr] of groves) {
-    const n = 5 + Math.floor(rnd() * 5);
+    const n = 14 + Math.floor(rnd() * 8);
     for (let i = 0; i < n; i++) {
       const a = rnd() * 6.283, r = Math.sqrt(rnd()) * gr;
       const x = gx + Math.cos(a) * r, z = gz + Math.sin(a) * r;
       if (!laneClear(x, z)) continue;
       pine(x, z, rr(.85, 1.5));
     }
-    for (let i = 0; i < 3; i++) {
-      const a = rnd() * 6.283, r = gr + rr(1.6, 5.2);
+    for (let i = 0; i < 7; i++) {
+      const a = rnd() * 6.283, r = gr + rr(1.2, 7.5);
       const x = gx + Math.cos(a) * r, z = gz + Math.sin(a) * r;
       if (!laneClear(x, z)) continue;
       pine(x, z, rr(.55, .95));
@@ -408,11 +508,11 @@ export async function loadEnv(scene, renderer) {
   }
 
   // a broken line of trees along both river banks, skipping the fords
-  for (let x = -30; x <= 30; x += 3.4) {
+  for (let x = -30; x <= 30; x += 1.7) {
     if (CROSSINGS.some(cx => Math.abs(x - cx) < 6.5)) continue;
     for (const side of [-1, 1]) {
-      if (rnd() < .42) continue;
-      const z = riverC(x) + side * (RIVER_HW + rr(2.4, 5.4));
+      if (rnd() < .18) continue;
+      const z = riverC(x) + side * (RIVER_HW + rr(2.0, 6.0));
       if (!laneClear(x, z)) continue;
       pine(x + rr(-.9, .9), z, rr(.7, 1.3));
     }
@@ -420,13 +520,25 @@ export async function loadEnv(scene, renderer) {
 
   // the belt around the arena edge: a line with depth behind it, not a scatter
   const AX2 = 26.5 * XK, AZ2 = AZ_ARENA;
-  for (let i = 0; i < 34; i++) {
-    const a = (i / 34) * Math.PI * 2 + rr(-.03, .03);
+  for (let i = 0; i < 150; i++) {
+    const a = (i / 150) * Math.PI * 2 + rr(-.02, .02);
     const near = Math.sin(a) > .25;             // camera side: keep it low and further out so the near towers stay readable
-    const bx = Math.cos(a) * (AX2 + (near ? rr(6, 10) : rr(3.5, 7))), bz = Math.sin(a) * (AZ2 + (near ? rr(6, 10) : rr(3.5, 7)));
-    pine(bx, bz, near ? rr(.85, 1.25) : rr(1.15, 2.0), true);
-    if (rnd() < .55) pine(bx + rr(-3, 3), bz + rr(-3, 3), rr(.8, 1.5), true);
-    if (rnd() < .3) add('boulder_01', bx + rr(-3, 3), bz + rr(-3, 3), rr(.9, 1.8), rnd() * 6.283, false);
+    const out = near ? rr(6, 12) : rr(3, 9);
+    const bx = Math.cos(a) * (AX2 + out), bz = Math.sin(a) * (AZ2 + out);
+    pine(bx, bz, near ? rr(.9, 1.4) : rr(1.1, 1.9), true);
+    if (rnd() < .85) pine(bx + rr(-4, 4), bz + rr(-4, 4), rr(.7, 1.4), true);
+    if (rnd() < .5) pine(bx + rr(-5, 5), bz + rr(-5, 5), rr(.6, 1.2), true);
+    // feather the edge: density falls off gradually into the field over ten to fifteen metres
+    for (let k = 0; k < 4; k++) {
+      if (rnd() < .45) continue;
+      const inset = rr(1, 15);
+      const fx = Math.cos(a) * (AX2 + out - inset), fz = Math.sin(a) * (AZ2 + out - inset);
+      if (Math.abs(fx) > AX2 - 1 && Math.abs(fz) > AZ2 - 1) continue;
+      if (!laneClear(fx, fz)) continue;
+      if (Math.abs(fx) < AX2 * .92 && Math.abs(fz) < AZ2 * .92) continue;
+      pine(fx + rr(-2, 2), fz + rr(-2, 2), rr(.6, 1.2));
+    }
+    if (rnd() < .12) add('boulder_01', bx + rr(-4, 4), bz + rr(-4, 4), rr(.9, 1.6), rnd() * 6.283, false);
   }
 
   instanced('pine_sapling_small', pineMats, true);
