@@ -49,6 +49,13 @@ function projectBox(box) {
   }
   return { minx, maxx, miny, maxy };
 }
+// screen coverage of the play rectangle (curb and posts): the fraction of the safe area it fills, per axis
+function arenaCoverage() {
+  const sr = safeRect(), AX = 26.5, AZ = L + 1.2;
+  const b = projectBox(new THREE.Box3(new THREE.Vector3(-AX, 0, -AZ), new THREE.Vector3(AX, 0, AZ)));
+  const w = (Math.min(b.maxx, sr.r) - Math.max(b.minx, sr.l)) / (sr.r - sr.l), h = (Math.min(b.maxy, sr.b) - Math.max(b.miny, sr.t)) / (sr.b - sr.t);
+  return { w: +w.toFixed(2), h: +h.toFixed(2) };
+}
 function fitCheck() {
   const sr = safeRect();
   return towerWorldBoxes().map(({ e, box }) => {
@@ -697,7 +704,7 @@ window.__scene = scene;
 window.__info = renderer.info;
 window.__game = { ents, mana, state: () => ({ over, crowns, t: time, winner }) };
 window.__dbg = {
-  play, aiStep, fitCheck, resolveChoice, fillSlot, start: startMatch, get started() { return started; }, guardPick,
+  play, aiStep, fitCheck, arenaCoverage, resolveChoice, fillSlot, start: startMatch, get started() { return started; }, guardPick,
   get pendingTower() { return pendingTower; },
   get ents() { return ents; }, get mana() { return mana; }, get hand() { return hand; }, get time() { return time; }, get over() { return over; },
   get flames() { return FLAMES; }, get flameReady() { return flameReady; }, placeFlame(x, z) { placeFlame(x, z); flameReady = 0; flameT = FLAME_CHARGE; },
