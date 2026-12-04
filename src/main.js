@@ -618,10 +618,11 @@ function step(dt) {
   if (fogTick <= 0) {
     fogTick = .1;
     const src = [];
-    for (const o of ents) { if (o.dead || o.team !== 0) continue; src.push({ x: o.x, z: o.z, r: o.tower ? 13 : 8 }); }
+    for (const o of ents) { if (o.dead || o.team !== 0) continue; src.push({ x: o.x, z: o.z, r: visionOf(o) }); }
     for (const f of FLAMES) src.push({ x: f.x, z: f.z, r: FLAME_R + .5 });
     fog.update(src);
   }
+  enemyVision();
   FX.update(dt); updateRings(dt);
   if (time >= DUR) end(crowns[0] > crowns[1] ? 0 : crowns[1] > crowns[0] ? 1 : -1);
   updHUD();
@@ -863,6 +864,28 @@ function towerFx(dt) {
   }
 }
 
+
+// per-unit vision: towers see far, ranged units see further, champions widest
+const VISION_BY_KIND = { giant: 8.5, bulwark: 7.5, knight: 7, lancer: 8, wizard: 9.5, archers: 10, shadow: 10.5, bomber: 7.5, goblins: 8, thunderbird: 11, mender: 8, skeleton: 7 };
+function visionOf(o) {
+  if (o.tower) return o.king ? 13.5 : 11;
+  return (o.C && VISION_BY_KIND[o.type]) || 7.5;
+}
+function enemyVision() {
+  const friends = [];
+  for (const o of ents) if (!o.dead && o.team === 0) friends.push(o);
+  for (const e of ents) {
+    if (e.dead || e.team === 0) continue;
+    let seen = false;
+    for (const f of friends) {
+      const R = visionOf(f);
+      if (Math.abs(e.x - f.x) < R && Math.abs(e.z - f.z) < R && Math.hypot(e.x - f.x, e.z - f.z) < R) { seen = true; break; }
+    }
+    e.seen = seen;
+    if (e.obj) e.obj.visible = seen;
+    if (!seen && e.bar) dropBar(e);
+  }
+}
 
 // ---------- adaptive quality: watches real frame time and steps the renderer down, never gameplay or the camera
 const QL = [
