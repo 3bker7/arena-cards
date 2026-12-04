@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CARDS, DECK, PORTRAITS, TEAM, UNIT_SCALE, buildUnit, buildTower, loadModels, makePortraits, isSharedMaterial } from './units.js';
 import { FX, ring, updateRings } from './fx.js';
-import { sfx, unlockAudio } from './audio.js';
+import { sfx, unlockAudio, ambienceStart, ambienceStop } from './audio.js';
 import { loadEnv, loadProps, waterAt, dryPoint, riverC, CROSSINGS, CROSS_HW, RIVER_HW, FORESTS, LAKES, XK, setSceneryDensity, setTreeDensity, setPropBudget } from './env.js';
 import { createFog, BRUSH } from './fog.js';
 
@@ -438,7 +438,8 @@ function spawnUnit(type, team, x, z, delay = 0) {
     target: null, dead: false, spawn: .001 + delay, atkT: 0, slow: 0, stun: 0, walk: 0, moved: 0,
     obj: obtainUnitObj(type, team)
   };
-  e.obj.position.set(x, 0, z); e.obj.scale.multiplyScalar(1.42); scene.add(e.obj); ents.push(e); return e;
+  e.obj.position.set(x, 0, z); e.obj.scale.multiplyScalar(1.42); scene.add(e.obj); ents.push(e); if (type === 'giant') sfx('giantRoar', .5);
+  return e;
 }
 
 function dist(a, b) { return Math.hypot(a.x - b.x, a.z - b.z); }
@@ -577,9 +578,17 @@ function laneTower(e) {
   return best;
 }
 
+const HIT_SFX = {
+  knight: 'slash', lancer: 'slash', reaper: 'slash', goblins: 'slash',
+  giant: 'slam', bulwark: 'slam', bomber: 'slam',
+  archers: 'bowHit', shadow: 'bowHit',
+  wizard: 'castMagic', frost: 'castIce', thunderbird: 'castLightning',
+  mender: 'heal',
+};
 function attack(e, tgt) {
   const C = e.C;
-  if (!(e.team === 1 && e.obj && !e.obj.visible)) sfx(C.dmg >= 120 || C.bomb ? 'hitBig' : 'hit', .07);
+  if (!(e.team === 1 && e.obj && !e.obj.visible)) sfx(HIT_SFX[e.type] || (C.dmg >= 120 || C.bomb ? 'hitBig' : 'hit'), .07);
+  if (e.type === 'giant' && Math.random() < .35) sfx('giantRoar', .5);
   e.revealT = 1.1;
   e.cd = C.cd; e.atkT = .18;
   if (e.obj && tgt) { const dx = e.x - tgt.x, dz = e.z - tgt.z, dl = Math.hypot(dx, dz) || 1; e.recoil = { x: dx / dl * .28, z: dz / dl * .28, t: .16 }; }
@@ -722,7 +731,7 @@ function play(k, team, x, z) {
     castSpell(k, team, Math.max(-W, Math.min(W, x)), Math.max(-L, Math.min(L, zz)));
   }
   mana[team] -= C.cost;
-  if (C.kind === 'spell') sfx(k === 'zap' ? 'zap' : 'spell', .1); else if (team === 0) sfx('play', .05);
+  if (C.kind === 'spell') sfx(k === 'fireball' ? 'castFire' : k === 'zap' ? 'castLightning' : 'castMagic', .1); else if (team === 0) sfx('play', .05);
   return true;
 }
 
@@ -879,7 +888,7 @@ function step(dt) {
 
 function end(w) {
   if (over) return;
-  over = true; winner = w;
+  over = true; winner = w; ambienceStop();
   sfx(w === 0 ? 'win' : 'lose', .5);
   const el = document.getElementById('msg');
   el.classList.add('on');
@@ -1115,7 +1124,7 @@ function buildDeckScreen() {
 }
 function startMatch() {
   if (started) return;
-  started = true;
+  started = true; ambienceStart();
   const d = document.getElementById('deck');
   if (d) d.classList.remove('on');
   applyGuards();
