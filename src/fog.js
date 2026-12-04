@@ -63,7 +63,8 @@ export function createFog(scene, W, L) {
         // layer 1: slow heavy drift, domain warps the rest so the mass billows instead of sliding
         vec2 drift = vec2(uTime * 0.006, -uTime * 0.004);
         vec2 q = vUv * vec2(3.4, 4.4) + drift;
-        vec2 warp = vec2(fbm2(q), fbm2(q + vec2(5.3, 1.7)));
+        float wq = vnoise(q) * 0.6 + vnoise(q * 2.1 + 7.3) * 0.4;
+        vec2 warp = vec2(wq, vnoise(q + vec2(5.3, 1.7)));
         // layer 2: the smoke body as a height field, lit like a cloud top so it has volume
         vec2 p = vUv * vec2(11.0, 14.0) + drift * 2.4 + (warp - 0.5) * 1.05;
         float e = 0.03;
@@ -90,33 +91,6 @@ export function createFog(scene, W, L) {
       }`
   });
 
-  const wispMat = new THREE.ShaderMaterial({
-    uniforms: { tVeil: { value: tex }, uTime: { value: 0 } },
-    transparent: true, depthWrite: false, depthTest: false,
-    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: `
-      uniform sampler2D tVeil; uniform float uTime; varying vec2 vUv;
-      float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      float vnoise(vec2 p){
-        vec2 i = floor(p), f = fract(p);
-        float a = hash(i), b = hash(i + vec2(1.0, 0.0)), c = hash(i + vec2(0.0, 1.0)), d = hash(i + vec2(1.0, 1.0));
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-      }
-      float fbm(vec2 p){ float v = 0.0, a = 0.55; for (int i = 0; i < 3; i++) { v += a * vnoise(p); p = p * 2.05 + 7.3; a *= 0.5; } return v; }
-      void main(){
-        float mask = texture2D(tVeil, vUv).a;
-        vec2 p = vUv * vec2(7.5, 9.5) + vec2(uTime * 0.019, -uTime * 0.013);
-        float n = fbm(p + vec2(fbm(vUv * vec2(3.0, 3.8) - uTime * 0.009), 0.0) * 0.8);
-        float w = smoothstep(0.56, 0.98, mask) * smoothstep(0.30, 0.78, n);
-        gl_FragColor = vec4(vec3(0.450, 0.415, 0.378), w * 0.30);
-      }`
-  });
-  const wisp = new THREE.Mesh(new THREE.PlaneGeometry(PW, PL), wispMat);
-  wisp.rotation.x = -Math.PI / 2;
-  wisp.position.y = 2.6;
-  wisp.renderOrder = 3;
-  scene.add(wisp);
   const plane = new THREE.Mesh(new THREE.PlaneGeometry(PW, PL), smokeMat);
   plane.rotation.x = -Math.PI / 2;
   plane.position.y = .9;
@@ -143,7 +117,7 @@ export function createFog(scene, W, L) {
   }
 
   return {
-    plane, tex, smokeMat, wispMat,
+    plane, tex, smokeMat,
     update(sources) {
       ctx.globalCompositeOperation = 'source-over';
       ctx.clearRect(0, 0, CW, CH);
@@ -169,7 +143,7 @@ export function createFog(scene, W, L) {
       octx.filter = 'none';
       feather();
       tex.needsUpdate = true;
-      smokeMat.uniforms.uTime.value = wispMat.uniforms.uTime.value = performance.now() / 1000;
+      smokeMat.uniforms.uTime.value = performance.now() / 1000;
     }
   };
 }
