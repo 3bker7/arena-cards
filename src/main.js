@@ -43,7 +43,7 @@ function safeRect() {
 function towerWorldBoxes() {
   return ents.filter(e => e.tower).map(e => {
     const box = new THREE.Box3().setFromObject(e.obj);
-    if (e.king && e.team === 0) box.min.y = Math.max(box.min.y, 5.0);
+    if (e.king && e.team === 0) box.min.y = Math.max(box.min.y, 0.3);
     return { e, box };
   });
 }
@@ -73,6 +73,22 @@ function fitCheck() {
   });
 }
 function fitCamera() {
+  fitCameraOnce();
+  if (Q.get('cam')) return;
+  // slide the view so the near king's base sits on the bottom of the safe rect: no empty ground below it
+  const sr = safeRect(), kings = towerWorldBoxes().filter(o => o.e.king && o.e.team === 0);
+  if (!kings.length) return;
+  const d = camera.position.clone().sub(CAM_TARGET);
+  let z = CAM_TARGET.z;
+  for (let i = 0; i < 24; i++) {
+    const b = projectBox(kings[0].box), err = sr.b - b.maxy;   // positive: king too high, move view toward the near side
+    if (Math.abs(err) < 1) break;
+    z += err > 0 ? -.2 * Math.min(1, Math.abs(err) / 30) : .2 * Math.min(1, Math.abs(err) / 30);
+    const tg = new THREE.Vector3(0, 0, z);
+    camera.position.copy(tg).add(d); camera.lookAt(tg); camera.updateMatrixWorld();
+  }
+}
+function fitCameraOnce() {
   camera.fov = (innerWidth / innerHeight) < .9 ? 60 : 46; camera.updateProjectionMatrix();
   if (Q.get('cam')) { const [cy, cz, lz] = Q.get('cam').split(',').map(Number); camera.position.set(0, cy, cz); camera.lookAt(0, 0, lz); return; }
   const sr = safeRect();

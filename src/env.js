@@ -197,22 +197,18 @@ export async function loadEnv(scene, renderer) {
   // arena boundary: a low ruined curb so the map edge is visible and the towers sit on it
   const curbMat = new THREE.MeshStandardMaterial({ color: 0x8d867a, roughness: 1 });
   const AX = 26.5, AZ = AZ_ARENA;
-  const seg = (w, d, x, z) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, .55, d), curbMat);
-    m.position.set(x, .22, z); m.receiveShadow = true; m.castShadow = true; scene.add(m);
-  };
-  for (let i = -6; i <= 6; i++) {
-    const x = i * (AX / 6.6);
-    seg(8.2, 1.0, x, -AZ); seg(8.2, 1.0, x, AZ);
-  }
-  const nz = Math.round(AZ / 4.1);
-  for (let j = -nz; j <= nz; j++) {
-    const z = j * (AZ / (nz + .3));
-    seg(1.0, 4.6, -AX, z); seg(1.0, 4.6, AX, z);
-  }
-  for (const [px, pz] of [[-AX, -AZ], [AX, -AZ], [-AX, AZ], [AX, AZ], [0, -AZ], [0, AZ], [-AX, 0], [AX, 0], [-AX, AZ / 2], [AX, AZ / 2], [-AX, -AZ / 2], [AX, -AZ / 2]]) {
-    const p = new THREE.Mesh(new THREE.CylinderGeometry(.55, .7, 1.5, 6), curbMat);
-    p.position.set(px, .75, pz); p.castShadow = true; scene.add(p);
+  // no painted curb: the arena is delimited by the ground itself, a lighter trodden-earth field with a soft darker rim
+  {
+    const cw = 256, ch = 512, cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+    const g = cv.getContext('2d');
+    g.fillStyle = 'rgba(0,0,0,0)'; g.clearRect(0, 0, cw, ch);
+    g.filter = 'blur(7px)';
+    g.fillStyle = 'rgba(38,34,22,.42)'; g.fillRect(6, 6, cw - 12, ch - 12);
+    g.globalCompositeOperation = 'destination-out'; g.fillStyle = '#000'; g.fillRect(20, 20, cw - 40, ch - 40);
+    g.globalCompositeOperation = 'source-over'; g.fillStyle = 'rgba(214,200,140,.22)'; g.fillRect(20, 20, cw - 40, ch - 40);
+    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+    const edge = new THREE.Mesh(new THREE.PlaneGeometry(AX * 2 + 3, AZ * 2 + 3), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false }));
+    edge.rotation.x = -Math.PI / 2; edge.position.y = .02; edge.renderOrder = 1; scene.add(edge);
   }
 
   // lakes: mirrored pair off the lanes
