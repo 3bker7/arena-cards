@@ -159,6 +159,122 @@ const DRESS = {
   frost:  { robe: 0x8cc7e8, trim: 0xf2fbff, staff: 1.9, orb: 0xbff0ff, hood: 'cowl', aura: 0x9fe4ff },
   mender: { robe: 0xd8cfae, trim: 0x4fd88a, staff: 0, orb: 0x7dffb0, hood: 'soft', handGlow: true },
 };
+// ---- silhouettes on the shared soldier body -------------------------------------------
+// at play distance a unit is about eighteen pixels tall, so the only thing that can make two
+// cards tell apart is the outline: helm shape, shield size, weapon length, shoulder profile.
+// every piece is attached to a bone so it moves with the walk, and shares a cached material so
+// the extra cost is draw calls only.
+const KMAT = {
+  steel: new THREE.MeshStandardMaterial({ color: 0xa2abb5, metalness: .78, roughness: .34 }),
+  dark: new THREE.MeshStandardMaterial({ color: 0x3b4047, metalness: .45, roughness: .62 }),
+  wood: new THREE.MeshStandardMaterial({ color: 0x6d4a2a, roughness: .88 }),
+  cloth: new THREE.MeshStandardMaterial({ color: 0x8a6a45, roughness: .95, side: THREE.DoubleSide }),
+  cloak: new THREE.MeshStandardMaterial({ color: 0x3a3340, roughness: .95, side: THREE.DoubleSide }),
+  skin: new THREE.MeshStandardMaterial({ color: 0xdfa87e, roughness: .72 }),
+  eye: new THREE.MeshBasicMaterial({ color: 0x181216 })
+};
+const KIT = {
+  knight:  { helm: 'great', shield: 'kite', weapon: 'sword', pauldrons: true },
+  lancer:  { helm: 'cone', shield: 'round', weapon: 'spear' },
+  bulwark: { helm: 'flat', shield: 'tower', weapon: 'mace' },
+  giant:   { helm: 'none', shield: 'none', weapon: 'club', yoke: true },
+  archers: { helm: 'hood', shield: 'none', weapon: 'bow', quiver: true },
+  reaper:  { helm: 'hood2', shield: 'none', weapon: 'scythe' },
+  shadow:  { helm: 'hood2', shield: 'none', weapon: 'none', cape: true },
+  bomber:  { helm: 'cap', shield: 'none', weapon: 'bomb', satchel: true },
+  goblins: { helm: 'point', shield: 'none', weapon: 'dagger' }
+};
+function dressUnit(model, root, type) {
+  const K = KIT[type]; if (!K) return;
+  root.updateMatrixWorld(true);
+  const bones = {};
+  model.traverse(o => { if (o.isBone) bones[o.name.replace(/^mixamorig:?/, '')] = o; });
+  const wp = n => bones[n] ? bones[n].getWorldPosition(new THREE.Vector3()) : null;
+  const KS = 0.60;   // one scale for the whole kit: the first pass came out about two thirds too big
+  const attach = (bone, geo, mat, pos, eul) => {
+    const b = bones[bone]; if (!b) return null;
+    b.updateMatrixWorld(true);
+    const q = eul ? new THREE.Quaternion().setFromEuler(eul) : new THREE.Quaternion();
+    const bw = b.getWorldPosition(new THREE.Vector3());
+    const p2 = bw.clone().addScaledVector(pos.clone().sub(bw), KS);
+    const wm = new THREE.Matrix4().compose(p2, q, new THREE.Vector3(1, 1, 1));
+    const lm = new THREE.Matrix4().copy(b.matrixWorld).invert().multiply(wm);
+    const mesh = new THREE.Mesh(geo, mat);
+    lm.decompose(mesh.position, mesh.quaternion, mesh.scale);
+    mesh.scale.multiplyScalar(KS);
+    mesh.castShadow = true; mesh.userData.dress = true; b.add(mesh); return mesh;
+  };
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const head = wp('Head'), RH = wp('RightHand'), LH = wp('LeftHand'), S2 = wp('Spine2'), hips = wp('Hips');
+  model.traverse(o => { if (o.name && /visor/i.test(o.name)) o.visible = false; });
+  if (head) {
+    attach('Head', new THREE.SphereGeometry(.135, 14, 10), KMAT.skin, V(head.x, head.y + .12, head.z + .01));
+    for (const s of [-1, 1]) attach('Head', new THREE.SphereGeometry(.022, 8, 6), KMAT.eye, V(head.x + s * .05, head.y + .145, head.z + .13));
+    attach('Head', new THREE.BoxGeometry(.075, .03, .02), KMAT.eye, V(head.x, head.y + .045, head.z + .12));
+  }
+  if (head && K.helm === 'great') {
+    attach('Head', new THREE.CylinderGeometry(.155, .17, .3, 8), KMAT.steel, V(head.x, head.y + .13, head.z));
+    attach('Head', new THREE.BoxGeometry(.24, .045, .06), KMAT.dark, V(head.x, head.y + .155, head.z + .11));
+  }
+  if (head && K.helm === 'cone') attach('Head', new THREE.ConeGeometry(.16, .34, 8), KMAT.steel, V(head.x, head.y + .2, head.z));
+  if (head && K.helm === 'flat') {
+    attach('Head', new THREE.CylinderGeometry(.16, .16, .22, 10), KMAT.steel, V(head.x, head.y + .14, head.z));
+    attach('Head', new THREE.CylinderGeometry(.19, .19, .035, 10), KMAT.dark, V(head.x, head.y + .04, head.z));
+  }
+  if (head && K.helm === 'hood') attach('Head', new THREE.ConeGeometry(.19, .36, 9), KMAT.cloth, V(head.x, head.y + .2, head.z - .02));
+  if (head && K.helm === 'hood2') attach('Head', new THREE.ConeGeometry(.2, .42, 9), KMAT.cloak, V(head.x, head.y + .2, head.z - .02));
+  if (head && K.helm === 'point') attach('Head', new THREE.ConeGeometry(.15, .3, 7), KMAT.cloak, V(head.x, head.y + .19, head.z));
+  if (head && K.helm === 'cap') attach('Head', new THREE.CylinderGeometry(.15, .16, .12, 8), KMAT.cloth, V(head.x, head.y + .18, head.z));
+  if (S2) {
+    if (K.pauldrons) for (const s of [-1, 1]) attach('Spine2', new THREE.SphereGeometry(.15, 10, 8), KMAT.steel, V(S2.x + s * .21, S2.y + .06, S2.z));
+    if (K.yoke) attach('Spine2', new THREE.BoxGeometry(.92, .18, .42), KMAT.steel, V(S2.x, S2.y + .04, S2.z));
+    if (K.quiver) attach('Spine2', new THREE.CylinderGeometry(.07, .07, .42, 8), KMAT.wood, V(S2.x - .17, S2.y + .1, S2.z - .16), new THREE.Euler(.3, 0, .35));
+    if (K.cape) attach('Spine2', new THREE.PlaneGeometry(.66, 1.05), KMAT.cloak, V(S2.x, S2.y - .42, S2.z - .16), new THREE.Euler(.16, 0, 0));
+  }
+  if (hips && K.satchel) attach('Hips', new THREE.BoxGeometry(.28, .24, .16), KMAT.cloth, V(hips.x + .2, hips.y - .02, hips.z + .05));
+  if (hips && type === 'giant') attach('Hips', new THREE.TorusGeometry(.31, .055, 6, 16), KMAT.wood, V(hips.x, hips.y + .04, hips.z), new THREE.Euler(Math.PI / 2, 0, 0));
+  if (LH) {
+    if (K.shield === 'kite') {
+      attach('LeftHand', new THREE.BoxGeometry(.36, .5, .05), KMAT.steel, V(LH.x - .04, LH.y + .02, LH.z + .1));
+      attach('LeftHand', new THREE.ConeGeometry(.18, .22, 4), KMAT.steel, V(LH.x - .04, LH.y - .33, LH.z + .1), new THREE.Euler(Math.PI, Math.PI / 4, 0));
+    }
+    if (K.shield === 'round') attach('LeftHand', new THREE.CylinderGeometry(.24, .24, .045, 14), KMAT.steel, V(LH.x, LH.y + .02, LH.z + .08), new THREE.Euler(Math.PI / 2, 0, 0));
+    if (K.shield === 'tower') {
+      attach('LeftHand', new THREE.BoxGeometry(.52, .82, .07), KMAT.steel, V(LH.x - .05, LH.y + .1, LH.z + .12));
+      attach('LeftHand', new THREE.BoxGeometry(.58, .07, .09), KMAT.dark, V(LH.x - .05, LH.y + .5, LH.z + .12));
+    }
+    if (K.weapon === 'bow') {
+      attach('LeftHand', new THREE.TorusGeometry(.42, .028, 5, 16, Math.PI * 1.15), KMAT.wood, V(LH.x, LH.y + .05, LH.z + .06), new THREE.Euler(0, Math.PI / 2, Math.PI * .42));
+      attach('LeftHand', new THREE.CylinderGeometry(.006, .006, .8, 4), KMAT.dark, V(LH.x, LH.y + .05, LH.z + .06));
+    }
+    if (K.weapon === 'dagger') attach('LeftHand', new THREE.BoxGeometry(.035, .3, .02), KMAT.steel, V(LH.x, LH.y - .1, LH.z + .04));
+  }
+  if (RH) {
+    const W = K.weapon;
+    if (W === 'sword') {
+      attach('RightHand', new THREE.BoxGeometry(.055, .92, .022), KMAT.steel, V(RH.x, RH.y - .3, RH.z + .05));
+      attach('RightHand', new THREE.BoxGeometry(.22, .045, .05), KMAT.dark, V(RH.x, RH.y + .14, RH.z + .05));
+    }
+    if (W === 'spear') {
+      attach('RightHand', new THREE.CylinderGeometry(.026, .026, 2.3, 6), KMAT.wood, V(RH.x, RH.y + .25, RH.z + .04));
+      attach('RightHand', new THREE.ConeGeometry(.055, .22, 6), KMAT.steel, V(RH.x, RH.y + 1.5, RH.z + .04));
+    }
+    if (W === 'mace') {
+      attach('RightHand', new THREE.CylinderGeometry(.045, .05, .78, 6), KMAT.wood, V(RH.x, RH.y - .22, RH.z + .04));
+      attach('RightHand', new THREE.SphereGeometry(.13, 10, 8), KMAT.steel, V(RH.x, RH.y - .62, RH.z + .04));
+    }
+    if (W === 'club') {
+      attach('RightHand', new THREE.CylinderGeometry(.09, .13, 1.25, 7), KMAT.wood, V(RH.x, RH.y - .3, RH.z + .04));
+      attach('RightHand', new THREE.SphereGeometry(.24, 10, 8), KMAT.wood, V(RH.x, RH.y - .95, RH.z + .04));
+    }
+    if (W === 'scythe') {
+      attach('RightHand', new THREE.CylinderGeometry(.03, .03, 2.0, 6), KMAT.dark, V(RH.x, RH.y + .2, RH.z + .04));
+      attach('RightHand', new THREE.TorusGeometry(.34, .032, 5, 12, Math.PI * .8), KMAT.steel, V(RH.x + .18, RH.y + 1.1, RH.z + .04), new THREE.Euler(0, 0, Math.PI * .15));
+    }
+    if (W === 'bomb') attach('RightHand', new THREE.SphereGeometry(.14, 12, 10), KMAT.dark, V(RH.x, RH.y - .12, RH.z + .04));
+    if (W === 'dagger') attach('RightHand', new THREE.BoxGeometry(.035, .3, .02), KMAT.steel, V(RH.x, RH.y - .1, RH.z + .04));
+  }
+}
 function dressCaster(model, root, type) {
   const D = DRESS[type]; if (!D) return;
   root.updateMatrixWorld(true);
@@ -357,6 +473,7 @@ export function buildUnit(type, team) {
     if (acts.parrot_A_) { acts.parrot_A_.play(); acts.parrot_A_.timeScale = 1.6; }
     mixer.update(.01);   // pose immediately, never show the T-pose
     if (dressed) { g.updateMatrixWorld(true); dressCaster(model, g, type); }
+    else { g.updateMatrixWorld(true); dressUnit(model, g, type); }
     g.userData.mixer = mixer; g.userData.acts = acts; gm = 1;
   }
 
