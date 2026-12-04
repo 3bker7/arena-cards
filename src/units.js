@@ -26,6 +26,46 @@ const M = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: .
 const MET = (c, e = 0x000000, ei = 0) => new THREE.MeshStandardMaterial({ color: c, metalness: .7, roughness: .35, emissive: e, emissiveIntensity: ei });
 const GLOW = c => new THREE.MeshBasicMaterial({ color: c });
 
+// generated material detail: one tileable map per character family, blended triplanar in
+// object space so it lands on the rigged body without needing that body's UV atlas. the map
+// only modulates the albedo around its own mean, so the per-card tint still reads.
+const DET = {};
+{
+  const ld = new THREE.TextureLoader();
+  for (const n of ['plate', 'cloth', 'leather', 'robe', 'scale', 'skin']) {
+    const t = ld.load(assetURL('tex/det_' + n + '.jpg'));
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(2.2, 2.2);
+    t.anisotropy = 4;
+    DET[n] = t;
+  }
+}
+const DET_OF = {
+  knight: 'plate', bulwark: 'plate', lancer: 'cloth', giant: 'cloth', goblins: 'cloth',
+  shadow: 'cloth', archers: 'leather', bomber: 'leather', reaper: 'scale',
+  thunderbird: 'scale', wizard: 'robe', frost: 'robe', mender: 'robe'
+};
+function detailify(mat, tex, scale, amt) {
+  if (!mat || !tex || mat.userData.det) return mat;
+  mat.userData.det = true;
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.tDetail = { value: tex };
+    sh.uniforms.uDetScale = { value: scale };
+    sh.uniforms.uDetAmt = { value: amt };
+    sh.vertexShader = 'varying vec3 vObjP;\nvarying vec3 vObjN;\n' + sh.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\n  vObjP = position;\n  vObjN = normal;');
+    sh.fragmentShader = 'uniform sampler2D tDetail;\nuniform float uDetScale;\nuniform float uDetAmt;\nvarying vec3 vObjP;\nvarying vec3 vObjN;\n'
+      + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      vec3 an = abs(normalize(vObjN));
+      an /= max(an.x + an.y + an.z, 0.0001);
+      vec3 dp = vObjP * uDetScale;
+      float det = texture2D(tDetail, dp.zy).r * an.x + texture2D(tDetail, dp.xz).r * an.y + texture2D(tDetail, dp.xy).r * an.z;
+      diffuseColor.rgb *= mix(1.0, 0.48 + 1.04 * det, uDetAmt);`);
+  };
+  mat.needsUpdate = true;
+  return mat;
+}
+
 export const CARDS = {
   knight:  { name: 'فارس', ic: '⚔️', cost: 3, kind: 'unit', n: 1, hp: 620,  dmg: 80,  cd: 1.1, range: 1.5, speed: 2.2, color: 0x4a7bd8 },
   archers: { name: 'رماة', ic: '🏹', cost: 3, kind: 'unit', n: 2, hp: 190,  dmg: 42,  cd: .9,  range: 5.5, speed: 2.1, color: 0x56c27a, ranged: true },
@@ -285,12 +325,23 @@ export function buildUnit(type, team) {
     model.traverse(o => {
       if (o.isMesh) {
         o.castShadow = true; o.material = o.material.clone();
-        if (o.material.color) { if (casterSrc) o.material.color.lerp(tint, type === 'frost' ? .45 : type === 'mender' ? .3 : .12); else o.material.color.multiply(tint).multiplyScalar(1.5); }
+        if (o.material.color) { if (casterSrc) o.material.color.lerp(tint, type === 'frost' ? .45 : type === 'mender' ? .3 : .12); else o.material.color.multiply(tint).multiplyScalar(1.18); }
+        // the base model carries its own baked camo map, which is what made every unit read as
+        // the same plastic soldier. drop it and let the generated material map be the surface.
+        const fam = DET_OF[type] || 'cloth';
+        o.material.map = DET[fam];
+        const SURF = { plate: [.45, .55], cloth: [.92, 0], leather: [.8, .05], scale: [.55, .35], robe: [.9, 0] };
+        const sf = SURF[fam] || SURF.cloth;
+        o.material.roughness = sf[0]; o.material.metalness = sf[1];
+
       }
     });
     model.updateMatrixWorld(true);
     const bb = new THREE.Box3().setFromObject(model, true), sz = new THREE.Vector3(); bb.getSize(sz);   // precise: from the skinned vertices
     const targetH = type === 'thunderbird' ? 1.2 : 1.95;
+    // the detail map is sampled in the model's own units, which can be tens or hundreds of
+    // units tall, so the tiling has to be derived from its real height or it mips to flat grey
+
     const kk = sz.y > .01 && isFinite(sz.y) ? targetH / sz.y : 1;
     model.scale.multiplyScalar(kk);
     if (type !== 'thunderbird') model.position.y = -bb.min.y * kk;
