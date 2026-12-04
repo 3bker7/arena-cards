@@ -232,15 +232,11 @@ function towerAt(team, king, side = 1) {
     new THREE.MeshBasicMaterial({ color: 0xfff3d0, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
   shell.position.y = fh / 2; shell.visible = false; shell.renderOrder = 3;
   e.obj.add(shell); e.shell = shell;
-  // ghost silhouette, drawn after the smoke so a fogged tower still reads as a shape
-  const gh = king ? 6.2 : 4.7, gr = king ? 4.2 : 3.0;
-  const ghostMat = new THREE.MeshBasicMaterial({ color: 0x9a9184, transparent: true, opacity: .30, depthWrite: false, depthTest: false });
-  const ghost = new THREE.Group();
-  const gbody = new THREE.Mesh(new THREE.CylinderGeometry(gr * .86, gr, gh * .86, 12, 1, false), ghostMat);
-  gbody.position.y = gh * .43; gbody.renderOrder = 4;
-  const gcap = new THREE.Mesh(new THREE.CylinderGeometry(gr * 1.02, gr * 1.02, gh * .17, 12), ghostMat);
-  gcap.position.y = gh * .88; gcap.renderOrder = 4;
-  ghost.add(gbody, gcap); ghost.visible = false;
+  // the tower's own shape, flat unlit and dimmed, is what reads through the smoke
+  const ghostMat = new THREE.MeshBasicMaterial({ color: 0x585c66, transparent: true, opacity: .42, depthWrite: false, depthTest: false });
+  const ghost = e.obj.clone(true);
+  ghost.traverse(o => { if (o.isMesh) { o.material = ghostMat; o.renderOrder = 4; o.castShadow = false; o.receiveShadow = false; } });
+  ghost.visible = false;
   e.obj.add(ghost); e.ghost = ghost;
   e.obj.position.set(e.x, 0, e.z); scene.add(e.obj); ents.push(e);
   if (!king) fillSlot(e, 'guard');
@@ -943,10 +939,13 @@ function visionOf(o) {
   return (o.C && VISION_BY_KIND[o.type]) || 7.5;
 }
 function enemyVision() {
+  const on = fogOn();
   const friends = [];
   for (const o of ents) if (!o.dead && o.team === 0) friends.push(o);
   for (const e of ents) {
     if (e.dead || e.team === 0) continue;
+    // no fog, no concealment: every structure and unit is drawn
+    if (!on) { e.seen = true; if (e.obj) e.obj.visible = true; continue; }
     let seen = false;
     for (const f of friends) {
       const R = visionOf(f);
@@ -954,15 +953,9 @@ function enemyVision() {
     }
     if (!seen) for (const rv of REVEALS) { if (Math.hypot(e.x - rv.x, e.z - rv.z) < rv.r) { seen = true; break; } }
     e.seen = seen;
-    if (e.tower) {
-      // a tower is a permanent structure: always drawn. when the smoke covers it, a faint
-      // silhouette shows through instead of the tower disappearing
-      if (e.obj) e.obj.visible = true;
-      if (e.ghost) e.ghost.visible = fogOn() && !seen;
-    } else {
-      if (e.obj) e.obj.visible = seen;
-      if (!seen && e.bar) dropBar(e);
-    }
+    if (e.obj) e.obj.visible = seen;
+    if (e.tower && e.ghost) e.ghost.visible = on && !seen;
+    if (!seen && e.bar) dropBar(e);
   }
 }
 

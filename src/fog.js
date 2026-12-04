@@ -42,13 +42,15 @@ export function createFog(scene, W, L) {
   const mot = mottle(CW, CH);
   const tex = new THREE.CanvasTexture(out);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const PW = W * 2.4, PL = L * 2.4;
+  const MW = W * 2.4, ML = L * 2.4;      // world rect the mask canvas covers
+  const PW = W * 26, PL = L * 14;        // the smoke plane covers the whole visible world
   const smokeMat = new THREE.ShaderMaterial({
-    uniforms: { tVeil: { value: tex }, uTime: { value: 0 } },
+    uniforms: { tVeil: { value: tex }, uTime: { value: 0 }, uMaskScale: { value: new THREE.Vector2(PW / MW, PL / ML) } },
     transparent: true, depthWrite: false, depthTest: false,
-    vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    vertexShader: `varying vec2 vUv; varying vec3 vW;
+      void main(){ vUv = uv; vW = (modelMatrix * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: `
-      uniform sampler2D tVeil; uniform float uTime; varying vec2 vUv;
+      uniform sampler2D tVeil; uniform float uTime; uniform vec2 uMaskScale; varying vec2 vUv; varying vec3 vW;
       float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float vnoise(vec2 p){
         vec2 i = floor(p), f = fract(p);
@@ -56,29 +58,31 @@ export function createFog(scene, W, L) {
         vec2 u = f * f * (3.0 - 2.0 * f);
         return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
       }
-      float fbm2(vec2 p){ return 0.58 * vnoise(p) + 0.30 * vnoise(p * 2.03 + 11.7); }
       float fbm3(vec2 p){ float v = 0.0, a = 0.55; for (int i = 0; i < 3; i++) { v += a * vnoise(p); p = p * 2.07 + 11.7; a *= 0.5; } return v; }
       void main(){
-        float mask = texture2D(tVeil, vUv).a;
-        // layer 1: slow heavy drift, domain warps the rest so the mass billows instead of sliding
-        vec2 drift = vec2(uTime * 0.006, -uTime * 0.004);
-        vec2 q = vUv * vec2(3.4, 4.4) + drift;
-        float wq = vnoise(q) * 0.6 + vnoise(q * 2.1 + 7.3) * 0.4;
-        vec2 warp = vec2(wq, vnoise(q + vec2(5.3, 1.7)));
-        // layer 2: the smoke body as a height field, lit like a cloud top so it has volume
-        vec2 p = vUv * vec2(11.0, 14.0) + drift * 2.4 + (warp - 0.5) * 1.05;
-        float e = 0.03;
-        float h  = fbm3(p), hx = fbm3(p + vec2(e, 0.0)), hy = fbm3(p + vec2(0.0, e));
-        vec3 nrm = normalize(vec3((h - hx) * 30.0, (h - hy) * 30.0, 1.0));
+        // the mask covers a fixed rect around the arena; outside it the texture clamps to solid
+        vec2 muv = (vUv - 0.5) * uMaskScale + 0.5;
+        float mask = texture2D(tVeil, muv).a;
+        // noise in world units, so its scale does not change with the size of the plane
+        vec2 P = vW.xz;
+        vec2 drift = vec2(uTime * 0.020, -uTime * 0.013);
+        // layer 1: slow heavy drift, domain warps everything else so the mass billows
+        float wq = vnoise(P * 0.012 + drift * 0.4) * 0.6 + vnoise(P * 0.026 + 7.3 + drift * 0.3) * 0.4;
+        vec2 warp = vec2(wq, vnoise(P * 0.012 + vec2(5.3, 1.7) + drift * 0.4));
+        // layer 2: the body as a height field, lit like a cloud top so it has volume
+        vec2 p = P * 0.035 + drift + (warp - 0.5) * 1.1;
+        float e = 0.9;
+        float h = fbm3(p), hx = fbm3(p + vec2(e, 0.0)), hy = fbm3(p + vec2(0.0, e));
+        vec3 nrm = normalize(vec3((h - hx) * 0.85, (h - hy) * 0.85, 1.0));
         float lit = smoothstep(0.12, 0.95, clamp(dot(nrm, normalize(vec3(-0.45, 0.62, 0.64))), 0.0, 1.0));
-        // layer 3: fine grain, fast, breaks the smooth gradient up
-        float n2 = vnoise(vUv * vec2(19.0, 25.0) + vec2(uTime * 0.026, uTime * 0.017));
-        float n3 = vnoise(vUv * vec2(41.0, 53.0) - vec2(uTime * 0.041, uTime * 0.030));
-        float churn = h * 0.70 + n2 * 0.30;
-        // opaque body, frayed rim: ground and anything standing in the fog are swallowed
-        float m = mask + (churn - 0.55) * 0.44 + (n3 - 0.5) * 0.15;
-        float cover = smoothstep(0.14, 0.40, m);
-        float depth = smoothstep(0.34, 0.66, m);
+        // layer 3: fast fine grain
+        float n2 = vnoise(P * 0.09 - drift * 1.6);
+        float n3 = vnoise(P * 0.22 + drift * 2.4);
+        float churn = h * 0.62 + n2 * 0.24 + n3 * 0.14;
+        // body saturates: ground never shows through. the rim is warped hard so no arc survives
+        float m = mask + (churn - 0.55) * 0.95 + (n3 - 0.5) * 0.10;
+        float cover = smoothstep(0.16, 0.52, m);
+        float depth = smoothstep(0.30, 0.70, m);
         vec3 deepC = vec3(0.118, 0.120, 0.130);
         vec3 warmC = vec3(0.330, 0.292, 0.252);
         vec3 thinC = vec3(0.430, 0.390, 0.342);
@@ -90,7 +94,6 @@ export function createFog(scene, W, L) {
         gl_FragColor = vec4(col, cover);
       }`
   });
-
   const plane = new THREE.Mesh(new THREE.PlaneGeometry(PW, PL), smokeMat);
   plane.rotation.x = -Math.PI / 2;
   plane.position.y = .9;
@@ -98,9 +101,9 @@ export function createFog(scene, W, L) {
   scene.add(plane);
 
 
-  const px = (x) => (x + PW / 2) / PW * CW;
-  const py = (z) => (z + PL / 2) / PL * CH;
-  const pr = (r) => r / PW * CW;
+  const px = (x) => (x + MW / 2) / MW * CW;
+  const py = (z) => (z + ML / 2) / ML * CH;
+  const pr = (r) => r / MW * CW;
 
   // border feather mask: 1 in the middle, 0 at the edges, so the plane has no visible seam
   function feather() {
@@ -121,9 +124,8 @@ export function createFog(scene, W, L) {
     update(sources) {
       ctx.globalCompositeOperation = 'source-over';
       ctx.clearRect(0, 0, CW, CH);
-      ctx.fillStyle = 'rgba(38,50,58,0.64)';
+      ctx.fillStyle = 'rgba(38,50,58,1)';
       ctx.fillRect(0, 0, CW, CH);
-      ctx.drawImage(mot, 0, 0);
       // nothing is permanently revealed: the veil is only lifted by live vision sources
       ctx.globalCompositeOperation = 'destination-out';
       for (const s of sources) {
@@ -141,7 +143,10 @@ export function createFog(scene, W, L) {
       octx.filter = 'blur(2px)';
       octx.drawImage(cv, 0, 0);
       octx.filter = 'none';
-      feather();
+      // the blur eats the outer pixels; restore them solid so the clamped border is opaque
+      octx.fillStyle = 'rgba(38,50,58,1)';
+      octx.fillRect(0, 0, CW, 3); octx.fillRect(0, CH - 3, CW, 3);
+      octx.fillRect(0, 0, 3, CH); octx.fillRect(CW - 3, 0, 3, CH);
       tex.needsUpdate = true;
       smokeMat.uniforms.uTime.value = performance.now() / 1000;
     }
