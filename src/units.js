@@ -86,12 +86,18 @@ export function makePortraits(types) {
       const u = isSpell ? buildSpellArt(t) : buildUnit(t, 0); if (!u) continue;
       if (!isSpell) u.traverse(o => { if (o.isMesh && (o.geometry.type === 'RingGeometry' || o.geometry.type === 'CircleGeometry')) o.visible = false; });
       if (!isSpell) u.traverse(o => { if (o.isMesh && o.material && o.material.emissive) { o.material = o.material.clone(); o.material.emissive = o.material.color.clone().multiplyScalar(.7); o.material.emissiveIntensity = 1; } });
-      u.rotation.y = isSpell ? 0 : -.45;
+      // generic portrait framing: pose first, measure the real (skinned) bounds, then put a
+      // three-quarter camera in front so the whole figure, head to feet, fits with a margin
+      if (u.userData.mixer) u.userData.mixer.update(.02);
+      u.rotation.y = isSpell ? 0 : (+new URLSearchParams(location.search).get('pr') || .8);
       u.updateMatrixWorld(true);
       const bb = new THREE.Box3().setFromObject(u, true), c = bb.getCenter(new THREE.Vector3()), sz = bb.getSize(new THREE.Vector3());
-      const k = (isSpell ? 1.75 : 2.0) / Math.max(sz.x, sz.y, sz.z);
-      const holder = new THREE.Group(); holder.add(u); u.position.sub(c); holder.scale.setScalar(k); sc.add(holder);
-      cam.position.set(0, .2, 4.0); cam.lookAt(0, 0, 0); cam.updateProjectionMatrix();
+      const holder = new THREE.Group(); holder.add(u); u.position.sub(c); sc.add(holder);
+      const span = Math.max(sz.y, sz.x * 1.05, sz.z) * (isSpell ? 1.18 : 1.22);
+      const dist = (span / 2) / Math.tan(cam.fov * Math.PI / 360);
+      const yaw = isSpell ? 0 : .55, pitch = isSpell ? 0 : .12;
+      cam.position.set(Math.sin(yaw) * Math.cos(pitch) * dist, Math.sin(pitch) * dist, Math.cos(yaw) * Math.cos(pitch) * dist);
+      cam.lookAt(0, 0, 0); cam.updateProjectionMatrix();
       r.render(sc, cam); PORTRAITS[t] = r.domElement.toDataURL('image/png');
       sc.remove(holder);
     } catch (e) { console.warn('portrait fail', t, e); }
