@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildSmokeAtlas } from './smokeatlas.js';
 
 const _SP = new URLSearchParams(location.search).get('spacing') || (innerWidth / innerHeight < .9 ? 3.4 : 1.34), _K = +_SP / 2.1;
 const _X = +(new URLSearchParams(location.search).get('xk') || (innerWidth / innerHeight < .9 ? .76 : 1));
@@ -45,52 +46,42 @@ export function createFog(scene, W, L) {
   const MW = W * 2.4, ML = L * 2.4;      // world rect the mask canvas covers
   const PW = W * 26, PL = L * 14;        // the smoke plane covers the whole visible world
   const smokeMat = new THREE.ShaderMaterial({
-    uniforms: { tVeil: { value: tex }, uTime: { value: 0 }, uMaskScale: { value: new THREE.Vector2(PW / MW, PL / ML) } },
+    uniforms: { tVeil: { value: tex }, uTime: { value: 0 }, uMaskScale: { value: new THREE.Vector2(PW / MW, PL / ML) },
+      tAtlas: { value: (() => { const at = buildSmokeAtlas(); const tx = new THREE.CanvasTexture(at.canvas);
+        tx.minFilter = tx.magFilter = THREE.LinearFilter; tx.generateMipmaps = false;
+        tx.wrapS = tx.wrapT = THREE.ClampToEdgeWrapping; tx.needsUpdate = true;
+        console.log('smoke atlas', at.grid + 'x' + at.grid, at.ms.toFixed(0) + 'ms'); return tx; })() } },
     transparent: true, depthWrite: false, depthTest: false,
     vertexShader: `varying vec2 vUv; varying vec3 vW;
       void main(){ vUv = uv; vW = (modelMatrix * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: `
-      uniform sampler2D tVeil; uniform float uTime; uniform vec2 uMaskScale; varying vec2 vUv; varying vec3 vW;
-      float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      float vnoise(vec2 p){
-        vec2 i = floor(p), f = fract(p);
-        float a = hash(i), b = hash(i + vec2(1.0, 0.0)), c = hash(i + vec2(0.0, 1.0)), d = hash(i + vec2(1.0, 1.0));
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-      }
-      float fbm3(vec2 p){ float v = 0.0, a = 0.55; for (int i = 0; i < 3; i++) { v += a * vnoise(p); p = p * 2.07 + 11.7; a *= 0.5; } return v; }
+      uniform sampler2D tVeil; uniform sampler2D tAtlas; uniform float uTime; uniform vec2 uMaskScale;
+      varying vec2 vUv; varying vec3 vW;
       void main(){
         // the mask covers a fixed rect around the arena; outside it the texture clamps to solid
         vec2 muv = (vUv - 0.5) * uMaskScale + 0.5;
         float mask = texture2D(tVeil, muv).a;
-        // noise in world units, so its scale does not change with the size of the plane
+        // pre-baked smoke: one fetch of the atlas, framed by time, drifting across the world
+        float fr = mod(floor(uTime * 10.0), 64.0);
+        vec2 cell = vec2(mod(fr, 8.0), floor(fr / 8.0));
+        // slow world-space warp so the atlas never reads as a repeating grid
         vec2 P = vW.xz;
-        vec2 drift = vec2(uTime * 0.020, -uTime * 0.013);
-        // layer 1: slow heavy drift, domain warps everything else so the mass billows
-        float wq = vnoise(P * 0.012 + drift * 0.4) * 0.6 + vnoise(P * 0.026 + 7.3 + drift * 0.3) * 0.4;
-        vec2 warp = vec2(wq, vnoise(P * 0.012 + vec2(5.3, 1.7) + drift * 0.4));
-        // layer 2: the body as a height field, lit like a cloud top so it has volume
-        vec2 p = P * 0.035 + drift + (warp - 0.5) * 1.1;
-        float e = 0.9;
-        float h = fbm3(p), hx = fbm3(p + vec2(e, 0.0)), hy = fbm3(p + vec2(0.0, e));
-        vec3 nrm = normalize(vec3((h - hx) * 0.85, (h - hy) * 0.85, 1.0));
-        float lit = smoothstep(0.12, 0.95, clamp(dot(nrm, normalize(vec3(-0.45, 0.62, 0.64))), 0.0, 1.0));
-        // layer 3: fast fine grain
-        float n2 = vnoise(P * 0.09 - drift * 1.6);
-        float n3 = vnoise(P * 0.22 + drift * 2.4);
-        float churn = h * 0.62 + n2 * 0.24 + n3 * 0.14;
-        // body saturates: ground never shows through. the rim is warped hard so no arc survives
-        float m = mask + (churn - 0.55) * 0.95 + (n3 - 0.5) * 0.10;
-        float cover = smoothstep(0.16, 0.52, m);
-        float depth = smoothstep(0.30, 0.70, m);
-        vec3 deepC = vec3(0.118, 0.120, 0.130);
-        vec3 warmC = vec3(0.330, 0.292, 0.252);
-        vec3 thinC = vec3(0.430, 0.390, 0.342);
-        vec3 col = mix(deepC, warmC, lit * (0.70 + 0.30 * lit));
-        col *= mix(0.80, 1.0, 1.0 - depth);
+        vec2 warp = vec2(sin(P.y * 0.045 + uTime * 0.05), cos(P.x * 0.050 - uTime * 0.04)) * 0.115;
+        float sc = 0.062 * (0.92 + 0.16 * sin(P.x * 0.011 + P.y * 0.007));
+        vec2 t = fract(P * sc + warp + vec2(uTime * 0.028, -uTime * 0.018)) * (1.0 - 4.0 / 128.0) + 2.0 / 128.0;
+        float churn = texture2D(tAtlas, (cell + t) / 8.0).r;
+        // body saturates, so ground and anything standing in the fog are swallowed;
+        // the rim is frayed by the smoke itself, so no arc survives
+        float m = mask + (churn - 0.5) * 0.85;
+        float cover = smoothstep(0.18, 0.55, m);
+        float depth = smoothstep(0.32, 0.72, m);
+        vec3 deepC = vec3(0.120, 0.122, 0.132);
+        vec3 warmC = vec3(0.335, 0.297, 0.256);
+        vec3 thinC = vec3(0.440, 0.398, 0.348);
+        vec3 col = mix(deepC, warmC, smoothstep(0.22, 0.82, churn));
+        col *= mix(0.78, 1.0, 1.0 - depth);
         float edgeT = 1.0 - depth;
         col = mix(col, thinC, edgeT * edgeT * 0.9);
-        col *= 0.95 + 0.10 * n3;
         gl_FragColor = vec4(col, cover);
       }`
   });
