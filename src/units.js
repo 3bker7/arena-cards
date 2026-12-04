@@ -227,7 +227,7 @@ function dressUnit(model, root, type) {
   if (head && K.helm === 'cap') attach('Head', new THREE.CylinderGeometry(.15, .16, .12, 8), KMAT.cloth, V(head.x, head.y + .18, head.z));
   if (S2) {
     if (K.pauldrons) for (const s of [-1, 1]) attach('Spine2', new THREE.SphereGeometry(.15, 10, 8), KMAT.steel, V(S2.x + s * .21, S2.y + .06, S2.z));
-    if (K.yoke) attach('Spine2', new THREE.BoxGeometry(.92, .18, .42), KMAT.steel, V(S2.x, S2.y + .04, S2.z));
+    if (K.yoke) for (const s of [-1, 1]) attach('Spine2', new THREE.SphereGeometry(.3, 10, 8), KMAT.steel, V(S2.x + s * .27, S2.y - .02, S2.z));
     if (K.quiver) attach('Spine2', new THREE.CylinderGeometry(.07, .07, .42, 8), KMAT.wood, V(S2.x - .17, S2.y + .1, S2.z - .16), new THREE.Euler(.3, 0, .35));
     if (K.cape) attach('Spine2', new THREE.PlaneGeometry(.66, 1.05), KMAT.cloak, V(S2.x, S2.y - .42, S2.z - .16), new THREE.Euler(.16, 0, 0));
   }
@@ -235,8 +235,10 @@ function dressUnit(model, root, type) {
   if (hips && type === 'giant') attach('Hips', new THREE.TorusGeometry(.31, .055, 6, 16), KMAT.wood, V(hips.x, hips.y + .04, hips.z), new THREE.Euler(Math.PI / 2, 0, 0));
   if (LH) {
     if (K.shield === 'kite') {
-      attach('LeftHand', new THREE.BoxGeometry(.36, .5, .05), KMAT.steel, V(LH.x - .04, LH.y + .02, LH.z + .1));
-      attach('LeftHand', new THREE.ConeGeometry(.18, .22, 4), KMAT.steel, V(LH.x - .04, LH.y - .33, LH.z + .1), new THREE.Euler(Math.PI, Math.PI / 4, 0));
+      const kg = new THREE.CylinderGeometry(.03, .26, .62, 4);
+      kg.scale(1, 1, .22); kg.rotateY(Math.PI / 4);
+      attach('LeftHand', kg, KMAT.steel, V(LH.x - .05, LH.y + .04, LH.z + .11));
+      attach('LeftHand', new THREE.TorusGeometry(.2, .022, 5, 12), KMAT.dark, V(LH.x - .05, LH.y + .16, LH.z + .12), new THREE.Euler(0, Math.PI / 2, 0));
     }
     if (K.shield === 'round') attach('LeftHand', new THREE.CylinderGeometry(.24, .24, .045, 14), KMAT.steel, V(LH.x, LH.y + .02, LH.z + .08), new THREE.Euler(Math.PI / 2, 0, 0));
     if (K.shield === 'tower') {
@@ -244,8 +246,11 @@ function dressUnit(model, root, type) {
       attach('LeftHand', new THREE.BoxGeometry(.58, .07, .09), KMAT.dark, V(LH.x - .05, LH.y + .5, LH.z + .12));
     }
     if (K.weapon === 'bow') {
-      attach('LeftHand', new THREE.TorusGeometry(.42, .028, 5, 16, Math.PI * 1.15), KMAT.wood, V(LH.x, LH.y + .05, LH.z + .06), new THREE.Euler(0, Math.PI / 2, Math.PI * .42));
-      attach('LeftHand', new THREE.CylinderGeometry(.006, .006, .8, 4), KMAT.dark, V(LH.x, LH.y + .05, LH.z + .06));
+      // a bow, not a stick: curved limbs meeting at a wrapped grip, a taut string between the
+      // tips, held upright at the side of the body
+      attach('LeftHand', new THREE.TorusGeometry(.4, .036, 6, 22, Math.PI * 1.35), KMAT.wood, V(LH.x, LH.y + .06, LH.z + .02), new THREE.Euler(0, Math.PI / 2, Math.PI * .325));
+      attach('LeftHand', new THREE.CylinderGeometry(.028, .028, .16, 6), KMAT.dark, V(LH.x, LH.y + .06, LH.z + .02));
+      attach('LeftHand', new THREE.CylinderGeometry(.006, .006, .78, 4), KMAT.dark, V(LH.x, LH.y + .06, LH.z - .02));
     }
     if (K.weapon === 'dagger') attach('LeftHand', new THREE.BoxGeometry(.035, .3, .02), KMAT.steel, V(LH.x, LH.y - .1, LH.z + .04));
   }
@@ -253,7 +258,7 @@ function dressUnit(model, root, type) {
     const W = K.weapon;
     if (W === 'sword') {
       attach('RightHand', new THREE.BoxGeometry(.055, .92, .022), KMAT.steel, V(RH.x, RH.y - .3, RH.z + .05));
-      attach('RightHand', new THREE.BoxGeometry(.22, .045, .05), KMAT.dark, V(RH.x, RH.y + .14, RH.z + .05));
+      attach('RightHand', new THREE.BoxGeometry(.13, .04, .04), KMAT.dark, V(RH.x, RH.y + .14, RH.z + .05));
     }
     if (W === 'spear') {
       attach('RightHand', new THREE.CylinderGeometry(.026, .026, 2.3, 6), KMAT.wood, V(RH.x, RH.y + .25, RH.z + .04));
@@ -434,6 +439,7 @@ export function buildUnit(type, team) {
   if (casterSrc) { src = casterSrc; body.traverse(o => { if (o.isMesh) o.visible = false; }); }
   const dressed = !casterSrc && DRESS[type] && src;
   if (dressed) body.traverse(o => { if (o.isMesh) o.visible = false; });   // the old hat, orb and staff kit is replaced by the dressing
+  const preKids = body.children.slice();   // the procedural body and its old kit pieces
   if (src) {
     body.traverse(o => { if (o.isMesh && o.userData.proc) o.visible = false; });
     const model = SkeletonUtils.clone(src.scene);
@@ -473,7 +479,12 @@ export function buildUnit(type, team) {
     if (acts.parrot_A_) { acts.parrot_A_.play(); acts.parrot_A_.timeScale = 1.6; }
     mixer.update(.01);   // pose immediately, never show the T-pose
     if (dressed) { g.updateMatrixWorld(true); dressCaster(model, g, type); }
-    else { g.updateMatrixWorld(true); dressUnit(model, g, type); }
+    else {
+      // the soldier body replaces the procedural one entirely: the old kit pieces (the giant's
+      // shoulder box, the knight's cone helm, the archers' torus bow) were still drawing over it
+      for (const c of preKids) c.visible = false;
+      g.updateMatrixWorld(true); dressUnit(model, g, type);
+    }
     g.userData.mixer = mixer; g.userData.acts = acts; gm = 1;
   }
 
