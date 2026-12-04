@@ -6,6 +6,10 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 const MODELS = {};
 export async function loadModels(base) {
   const ld = new GLTFLoader();
+  for (const n of ['casters/blocky_05_wizard', 'casters/blocky_19_princess', 'casters/blocky_01_hero']) {
+    try { MODELS[n.split('/')[1]] = await ld.loadAsync(base + 'models/' + n + '.glb'); }
+    catch (e) { console.warn('caster model fail', n, e); }
+  }
   for (const n of ['Soldier', 'Parrot']) {
     try { MODELS[n] = await ld.loadAsync(base + 'models/' + n + '.glb'); }
     catch (e) { console.warn('model fail', n, e); }
@@ -166,8 +170,13 @@ export function buildUnit(type, team) {
   if (type === 'thunderbird') { kit(new THREE.ConeGeometry(.5, 1.2, 4), MET(0x7fb6ff, 0x224488, .5), 0, 1.3, 0, Math.PI / 2, 0, 0); body.position.y = 1.6; }
 
   let gm = 1;
-  const SOLDIER = ['knight', 'lancer', 'bulwark', 'giant', 'reaper', 'bomber', 'goblins', 'shadow', 'mender', 'archers', 'wizard', 'frost'];
-  const src = type === 'thunderbird' ? MODELS.Parrot : (SOLDIER.includes(type) ? MODELS.Soldier : null);
+  const CASTERS_ON = new URLSearchParams(location.search).has('casters');   // off by default: blocky toy style clashes with the soldier body, needs a style decision
+  const SOLDIER = ['knight', 'lancer', 'bulwark', 'giant', 'reaper', 'bomber', 'goblins', 'shadow', 'archers'].concat(CASTERS_ON ? [] : ['mender', 'wizard', 'frost']);
+  // casters use their own CC0 rigs (Vuena blocky pack, one shared skeleton): wizard, frost witch (princess), mender (hero)
+  const CASTER = { wizard: 'blocky_05_wizard', frost: 'blocky_19_princess', mender: 'blocky_01_hero' };
+  const casterSrc = CASTERS_ON && CASTER[type] && MODELS[CASTER[type]];
+  let src = type === 'thunderbird' ? MODELS.Parrot : (SOLDIER.includes(type) ? MODELS.Soldier : null);
+  if (casterSrc) { src = casterSrc; body.traverse(o => { if (o.isMesh) o.visible = false; }); }
   if (src) {
     body.traverse(o => { if (o.isMesh && o.userData.proc) o.visible = false; });
     const model = SkeletonUtils.clone(src.scene);
@@ -175,7 +184,7 @@ export function buildUnit(type, team) {
     model.traverse(o => {
       if (o.isMesh) {
         o.castShadow = true; o.material = o.material.clone();
-        if (o.material.color) o.material.color.multiply(tint).multiplyScalar(1.5);
+        if (o.material.color) { if (casterSrc) o.material.color.lerp(tint, type === 'frost' ? .45 : type === 'mender' ? .3 : .12); else o.material.color.multiply(tint).multiplyScalar(1.5); }
       }
     });
     model.updateMatrixWorld(true);
@@ -189,6 +198,8 @@ export function buildUnit(type, team) {
     body.add(model);
     const mixer = new THREE.AnimationMixer(model), acts = {};
     for (const c of src.animations) acts[c.name] = mixer.clipAction(c);
+    if (acts.idle && !acts.Idle) acts.Idle = acts.idle;
+    if (acts.walk && !acts.Walk) acts.Walk = acts.walk;
     if (acts.Idle) acts.Idle.play();
     if (acts.Walk) { acts.Walk.play(); acts.Walk.weight = 0; }
     if (acts.parrot_A_) { acts.parrot_A_.play(); acts.parrot_A_.timeScale = 1.6; }

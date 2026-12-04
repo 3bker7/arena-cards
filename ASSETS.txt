@@ -19,3 +19,7 @@ Two character models come from the three.js examples (MIT):
 fetch-assets.py downloads those too.
 
 node_modules/ and dist/ are also excluded; npm install and npm run build regenerate them.
+
+Optional caster rigs (CC0 1.0, Vuena, github.com/Vuena/free-low-poly-characters-cc0, licence text saved
+as public/models/casters/LICENSE-CC0.txt): blocky_05_wizard, blocky_19_princess, blocky_01_hero.
+Enabled only with ?casters in the URL. fetch-assets.py downloads them too.

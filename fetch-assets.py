@@ -57,7 +57,19 @@ def fetch_tex(slug):
             print('  fail', name, e)
 
 
+CASTERS = ['blocky_05_wizard', 'blocky_19_princess', 'blocky_01_hero']
+def fetch_casters():
+    base = 'https://raw.githubusercontent.com/Vuena/free-low-poly-characters-cc0/main/'
+    for n in CASTERS:
+        print(n, dl(base + 'GLB/' + n + '.glb', os.path.join(OUT, 'models', 'casters', n + '.glb')))
+    dl(base + 'LICENSE', os.path.join(OUT, 'models', 'casters', 'LICENSE-CC0.txt'))
+
+
 if __name__ == '__main__':
+    try:
+        fetch_casters()
+    except Exception as e:
+        print('casters fail', e)
     for m in MODELS:
         try:
             fetch_model(m)
