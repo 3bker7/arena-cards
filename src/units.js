@@ -153,9 +153,11 @@ function dressCaster(model, root, type) {
   // face: the soldier's black visor goes, a simple skin-toned face takes its place
   model.traverse(o => { if (o.name === 'vanguard_visor') o.visible = false; });
   const skin = new THREE.MeshStandardMaterial({ color: 0xe0aa80, roughness: .7 });
-  attach('Head', new THREE.Mesh(new THREE.SphereGeometry(.155, 16, 12), skin), new THREE.Vector3(head.x, head.y + .13, head.z + .02));
+  attach('Head', new THREE.Mesh(new THREE.SphereGeometry(D.hood === 'soft' ? .125 : .15, 16, 12), skin), new THREE.Vector3(head.x, head.y + .13, head.z + .02));
   const eyeM = new THREE.MeshBasicMaterial({ color: 0x1a1216 });
   for (const s of [-1, 1]) attach('Head', new THREE.Mesh(new THREE.SphereGeometry(.022, 8, 6), eyeM), new THREE.Vector3(head.x + s * .055, head.y + .16, head.z + .15));
+  // hood lining: a cap behind the head so the armoured soldier head never shows through the back of the open hood
+  attach('Head', new THREE.Mesh(new THREE.SphereGeometry(.2, 14, 10, Math.PI * .5 + .2, Math.PI * 1.6, 0, Math.PI * .75), cloth), new THREE.Vector3(head.x, head.y + .11, head.z - .06));
   // hood: wide open at the front so it frames the face instead of covering it
   const hoodGeo = new THREE.SphereGeometry(.24, 16, 12, Math.PI / 2 + 1.05, Math.PI * 2 - 2.1);
   const hood = new THREE.Mesh(hoodGeo, cloth); hood.scale.set(1, D.hood === 'cowl' ? 1.05 : 1.1, 1.05);

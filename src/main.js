@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CARDS, DECK, PORTRAITS, TEAM, buildUnit, buildTower, loadModels, makePortraits } from './units.js';
 import { FX, ring, updateRings } from './fx.js';
 import { sfx, unlockAudio } from './audio.js';
-import { loadEnv, waterAt, dryPoint, riverC, CROSSINGS, FORESTS } from './env.js';
+import { loadEnv, waterAt, dryPoint, riverC, CROSSINGS, CROSS_HW, RIVER_HW, FORESTS } from './env.js';
 import { createFog, BRUSH } from './fog.js';
 
 const Q = new URLSearchParams(location.search);
@@ -423,9 +423,15 @@ function stepUnit(e, dt) {
       // deep water: ground units make for the nearest ford, or slide along a lake bank
       let bx = CROSSINGS[0];
       for (const cx of CROSSINGS) if (Math.abs(cx - e.x) < Math.abs(bx - e.x)) bx = cx;
-      const ang2 = Math.atan2(bx - e.x, riverC(bx) - e.z);
+      const side = e.z >= riverC(e.x) ? 1 : -1, atFord = Math.abs(bx - e.x) < CROSS_HW * .6;
+      const ang2 = Math.atan2(bx - e.x, atFord ? riverC(bx) - e.z : riverC(bx) + side * (RIVER_HW + .9) - e.z);   // follow the bank to the ford, then cross
       nx = e.x + Math.sin(ang2) * sp; nz = e.z + Math.cos(ang2) * sp; face = ang2;
-      if (waterAt(nx, nz)) {
+      if (waterAt(nx, nz)) {       // walk along the bank toward the ford, never into the water
+        const dx = Math.sign(bx - e.x) * sp;
+        if (Math.abs(bx - e.x) > .3 && !waterAt(e.x + dx, e.z)) { nx = e.x + dx; nz = e.z; face = dx > 0 ? Math.PI / 2 : -Math.PI / 2; }
+      }
+      if (waterAt(nx, nz) && waterAt(e.x, e.z)) { nx = e.x + Math.sin(ang2) * sp; nz = e.z + Math.cos(ang2) * sp; face = ang2; }   // already in the shallows: wade straight to the ford
+      else if (waterAt(nx, nz)) {
         face = ang;
         const sx = e.x + Math.sin(ang) * sp;
         if (!waterAt(sx, e.z)) { nx = sx; nz = e.z; }

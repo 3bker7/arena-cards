@@ -327,8 +327,8 @@ export async function loadEnv(scene, renderer) {
 
   // valley wall: ground climbs out of frame behind the far towers, treeline on the crest, outside the play area and the fog veil
   {
-    const RW = 150, RD = 70, z0 = -(AZ_ARENA + 3);
-    const g = new THREE.PlaneGeometry(RW, RD, 60, 28); g.rotateX(-Math.PI / 2);
+    const RW = 320, RD = 70, z0 = -(AZ_ARENA + 3);
+    const g = new THREE.PlaneGeometry(RW, RD, 128, 40); g.rotateX(-Math.PI / 2);
     const p = g.attributes.position, col = new Float32Array(p.count * 3), c = new THREE.Color(); const hfn = (x, t) => 62 * Math.pow(t, 1.35) + Math.sin(x * .09 + 1) * 2.4 * t + Math.sin(x * .23) * 1.1 * t;
     const crest = [];
     for (let i = 0; i < p.count; i++) {
@@ -340,7 +340,7 @@ export async function loadEnv(scene, renderer) {
     const ridgeM = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true })); ridgeM.receiveShadow = true; scene.add(ridgeM);
     const rm = [], hAt = (x, t) => hfn(x, t) * (.4 + Math.min(1, Math.abs(x) / 30) * .8);
     for (let i = 0; i < 120; i++) {
-      const x = rr(-70, 70), t = rr(.15, .8), y = hAt(x, t);
+      const x = rr(-80, 80), t = rr(.12, .55), y = hAt(x, t);
       pine(x, z0 - t * RD, rr(1.1, 2.1), true, undefined, y - .1);
       if (i % 5 === 0) rm.push(mm(rr(-60, 60), 0, 0, 1, 1, 1, 0));
     }
