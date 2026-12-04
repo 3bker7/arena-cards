@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-export const BRUSH = [[13, -0.5, 4.6], [-5, 10.5, 3.4], [5, -10.5, 3.4], [-14, 11, 3.0], [14, -11, 3.0]];
+export const BRUSH = [[14, -7, 4.2], [-5, 10.5, 3.4], [5, -10.5, 3.4], [-14, 11, 3.0], [14, -11, 3.0]];
 export const FOG_ON = true;
 
 function softCircle(size, inner, color) {

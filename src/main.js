@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CARDS, DECK, PORTRAITS, TEAM, buildUnit, buildTower, loadModels, makePortraits } from './units.js';
 import { FX, ring, updateRings } from './fx.js';
-import { loadEnv } from './env.js';
+import { loadEnv, waterAt, dryPoint, riverC, CROSSINGS, FORESTS } from './env.js';
 import { createFog, BRUSH } from './fog.js';
 
 const Q = new URLSearchParams(location.search);
@@ -11,7 +11,7 @@ const CAPX = 23, CAPZ = 13 * SPACING;   // deployable rectangle, scaled with the
 const NOAI = Q.has('noai');
 
 // ---------- renderer / scene
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: new URLSearchParams(location.search).has('shot') });
 renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = !Q.has('noshadow');
@@ -347,7 +347,7 @@ function inVision(x, z) {
 function updateHidden(e, dt) {
   if (e.tower) return;
   e.revealT = Math.max(0, (e.revealT || 0) - dt);
-  const inB = BRUSH.some(([bx, bz, br]) => Math.hypot(e.x - bx, e.z - bz) < br);
+  const inB = CONCEAL.some(([bx, bz, br]) => Math.hypot(e.x - bx, e.z - bz) < br);
   const foeNear = ents.some(o => !o.dead && !o.tower && o.team !== e.team && Math.hypot(o.x - e.x, o.z - e.z) < 3);
   const lit = FLAMES.some(f => Math.hypot(f.x - e.x, f.z - e.z) < FLAME_R);
   const towerLit = ents.some(t => t.tower && !t.dead && t.team !== e.team && Math.hypot(t.x - e.x, t.z - e.z) < FLAME_R);
@@ -363,6 +363,7 @@ function updateHidden(e, dt) {
   }
 }
 
+const CONCEAL = BRUSH.concat(FORESTS);
 function stepUnit(e, dt) {
   if (e.dead) return;
   if (e.spawn > 0) { e.spawn -= dt; const k = Math.max(0, Math.min(1, 1 - e.spawn / .35)); e.obj.scale.setScalar((e.C.scale || 1) * k); if (e.spawn <= 0) e.obj.scale.setScalar(e.C.scale || 1); return; }
@@ -385,9 +386,23 @@ function stepUnit(e, dt) {
   if (d > reach) {
     const sp = C.speed * (e.slow > 0 ? .45 : 1) * dt;
     const ang = Math.atan2(tgt.x - e.x, tgt.z - e.z);
-    e.x += Math.sin(ang) * sp; e.z += Math.cos(ang) * sp;
+    let nx = e.x + Math.sin(ang) * sp, nz = e.z + Math.cos(ang) * sp, face = ang;
+    if (!C.flying && waterAt(nx, nz)) {
+      // deep water: ground units make for the nearest ford, or slide along a lake bank
+      let bx = CROSSINGS[0];
+      for (const cx of CROSSINGS) if (Math.abs(cx - e.x) < Math.abs(bx - e.x)) bx = cx;
+      const ang2 = Math.atan2(bx - e.x, riverC(bx) - e.z);
+      nx = e.x + Math.sin(ang2) * sp; nz = e.z + Math.cos(ang2) * sp; face = ang2;
+      if (waterAt(nx, nz)) {
+        face = ang;
+        const sx = e.x + Math.sin(ang) * sp;
+        if (!waterAt(sx, e.z)) { nx = sx; nz = e.z; }
+        else { const sz = e.z + Math.cos(ang) * sp; if (!waterAt(e.x, sz)) { nx = e.x; nz = sz; } else { nx = e.x; nz = e.z; } }
+      }
+    }
+    e.x = nx; e.z = nz;
     e.moved += sp; e.walk += sp;
-    e.obj.rotation.y = ang;
+    e.obj.rotation.y = face;
   } else if (e.cd <= 0) attack(e, tgt);
   e.obj.position.set(e.x, e.C.flying ? 2.2 + Math.sin(time * 2 + e.obj.userData.animT) * .18 : 0, e.z);
   const ud = e.obj.userData;
@@ -422,7 +437,8 @@ function play(k, team, x, z) {
     const xx = Math.max(-CAPX, Math.min(CAPX, x));
     for (let i = 0; i < C.n; i++) {
       const ox = C.n > 1 ? (i - (C.n - 1) / 2) * 1.0 : 0, oz = C.n > 1 ? (i % 2) * .6 : 0;
-      spawnUnit(k, team, Math.max(-CAPX, Math.min(CAPX, xx + ox)), zz + oz, i * .08);
+      const [px, pz] = C.flying ? [Math.max(-CAPX, Math.min(CAPX, xx + ox)), zz + oz] : dryPoint(Math.max(-CAPX, Math.min(CAPX, xx + ox)), zz + oz);
+      spawnUnit(k, team, px, pz, i * .08);
     }
     ring(scene, xx, zz, team === 0 ? 0x2f7cff : 0xff3b4a, 1.6, .45);
   } else {

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-const MODELS = ['boulder_01', 'rock_moss_set_01', 'dead_tree_trunk_02', 'shrub_01', 'fern_02', 'wooden_barrels_01', 'modular_fort_01'];
+const MODELS = ['boulder_01', 'rock_moss_set_01', 'dead_tree_trunk_02', 'shrub_01', 'fern_02', 'wooden_barrels_01', 'modular_fort_01', 'pine_sapling_small'];
 const BASE = import.meta.env.BASE_URL || './';
 
 let seed = 20261204;
@@ -11,9 +12,43 @@ const rr = (a, b) => a + rnd() * (b - a);
 const SP = new URLSearchParams(location.search).get('spacing') === 'old' ? 1 : 1.34;
 const TOWERS = [[-23, 15.5], [23, 15.5], [-23, -15.5], [23, -15.5], [0, 20], [0, -20]].map(([x, z]) => [x, z * SP]);
 
+// ---- terrain: river with fords, lakes, forest ----
+export const RIVER_HW = 2.1;                       // deep water half-width
+export const riverC = x => 1.8 * Math.sin(x * .09); // gentle meander of the river centreline
+export const CROSSINGS = [-23, 0, 23];             // stone fords, one per lane
+export const CROSS_HW = 3.4;                       // walkable half-width of a ford
+export const LAKES = [[-15, -9, 3.6], [15, 9, 3.6]];
+export const FORESTS = [[-20, 12, 3.8], [20, -12, 3.8]];  // in-arena clusters: concealment
+export function inRiver(x, z) {
+  for (const cx of CROSSINGS) if (Math.abs(x - cx) < CROSS_HW) return false;
+  return Math.abs(z - riverC(x)) < RIVER_HW;
+}
+export function waterAt(x, z) {
+  if (inRiver(x, z)) return true;
+  for (const [lx, lz, lr] of LAKES) if (Math.hypot(x - lx, z - lz) < lr) return true;
+  return false;
+}
+export function dryPoint(x, z) {
+  for (let i = 0; i < 6 && waterAt(x, z); i++) {
+    if (inRiver(x, z)) {
+      const c = riverC(x);
+      z = c + (z >= c ? 1 : -1) * (RIVER_HW + .5);
+    } else {
+      for (const [lx, lz, lr] of LAKES) {
+        const dx = x - lx, dz = z - lz, d = Math.hypot(dx, dz);
+        if (d < lr + .3) { const k = (lr + .5) / (d || .001); x = lx + dx * k; z = lz + dz * k; }
+      }
+    }
+  }
+  return [x, z];
+}
+
 function clearOf(x, z) {
   if (Math.abs(x) < 6 && Math.abs(z) < 14.5) return false;            // central corridor
   for (const [tx, tz] of TOWERS) if (Math.hypot(x - tx, z - tz) < 5.2) return false;
+  if (waterAt(x, z)) return false;                                    // nothing sits in water
+  for (const cx of CROSSINGS) if (Math.abs(x - cx) < CROSS_HW + 1 && Math.abs(z - riverC(cx)) < RIVER_HW + 2) return false;
+  for (const [fx, fz, fr] of FORESTS) if (Math.hypot(x - fx, z - fz) < fr + 1.5) return false;
   return true;
 }
 
@@ -57,7 +92,7 @@ export async function loadEnv(scene, renderer) {
   }));
   scene.add(sky);
 
-  const SIZE = { boulder_01: 3.0, rock_moss_set_01: 2.4, dead_tree_trunk_02: 5.0, shrub_01: 1.5, fern_02: 1.1, wooden_barrels_01: 1.7, modular_fort_01: 4.2 };
+  const SIZE = { boulder_01: 3.0, rock_moss_set_01: 2.4, dead_tree_trunk_02: 5.0, shrub_01: 1.5, fern_02: 1.1, wooden_barrels_01: 1.7, modular_fort_01: 4.2, pine_sapling_small: 3.0 };
   const bboxCache = {};
   const baseScale = (model) => {
     const g = gltfs[model]; if (!g) return 1;
@@ -90,7 +125,7 @@ export async function loadEnv(scene, renderer) {
   place('modular_fort_01', 6, .9, 1.3, true);
 
   // brush patches: real shrubs and ferns where concealment happens
-  const BRUSH = [[13, -0.5, 4.6], [-5, 10.5, 3.4], [5, -10.5, 3.4], [-14, 11, 3.0], [14, -11, 3.0]];
+  const BRUSH = [[14, -7, 4.2], [-5, 10.5, 3.4], [5, -10.5, 3.4], [-14, 11, 3.0], [14, -11, 3.0]];
   for (const [bx, bz, br] of BRUSH) {
     for (let i = 0; i < 9; i++) {
       const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * br * .92;
@@ -115,11 +150,94 @@ export async function loadEnv(scene, renderer) {
     p.position.set(px, .75, pz); p.castShadow = true; scene.add(p);
   }
 
-  // lake in the corner, matching the design record
-  const lake = new THREE.Mesh(new THREE.CircleGeometry(3.6, 40), new THREE.MeshStandardMaterial({ color: 0x3f5f6e, roughness: .18, metalness: .35, transparent: true, opacity: .92 }));
-  lake.rotation.x = -Math.PI / 2; lake.position.set(-13, .05, 0); scene.add(lake);
-  const bank = new THREE.Mesh(new THREE.RingGeometry(3.5, 4.3, 40), new THREE.MeshStandardMaterial({ color: 0x6b6350, roughness: 1 }));
-  bank.rotation.x = -Math.PI / 2; bank.position.set(-13, .04, 0); scene.add(bank);
+  // lakes: mirrored pair off the lanes
+  const waterMat = new THREE.MeshStandardMaterial({ color: 0x3f5f6e, roughness: .18, metalness: .35, transparent: true, opacity: .92 });
+  const bankMat = new THREE.MeshStandardMaterial({ color: 0x6b6350, roughness: 1 });
+  for (const [lx, lz, lr] of LAKES) {
+    const lake = new THREE.Mesh(new THREE.CircleGeometry(lr, 40), waterMat);
+    lake.rotation.x = -Math.PI / 2; lake.position.set(lx, .05, lz); scene.add(lake);
+    const bank = new THREE.Mesh(new THREE.RingGeometry(lr - .1, lr + .8, 40), bankMat);
+    bank.rotation.x = -Math.PI / 2; bank.position.set(lx, .04, lz); scene.add(bank);
+  }
+
+  // the river: a meandering band across the middle, with a ford on each lane
+  const ribbon = (wHalf, y, mat) => {
+    const g = new THREE.PlaneGeometry(72, wHalf * 2, 72, 1);
+    g.rotateX(-Math.PI / 2);
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) p.setZ(i, p.getZ(i) + riverC(p.getX(i)));
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, mat); m.position.y = y; m.receiveShadow = true; scene.add(m); return m;
+  };
+  ribbon(RIVER_HW + 1.7, .028, bankMat);            // sandy banks under and around the water
+  ribbon(RIVER_HW + .55, .055, waterMat);           // the water itself
+  const stoneMat = new THREE.MeshStandardMaterial({ color: 0x9a948a, roughness: .9 });
+  for (const cx of CROSSINGS) {
+    const c = riverC(cx);
+    const shallow = new THREE.Mesh(new THREE.PlaneGeometry(CROSS_HW * 2, (RIVER_HW + .8) * 2), bankMat);
+    shallow.rotation.x = -Math.PI / 2; shallow.position.set(cx, .045, c); scene.add(shallow);
+    for (let i = 0; i < 5; i++) {
+      const s = new THREE.Mesh(new THREE.CylinderGeometry(rr(.55, .85), rr(.7, 1.0), .22, 7), stoneMat);
+      s.position.set(cx + rr(-CROSS_HW * .6, CROSS_HW * .6), .1, c - 2.2 + i * 1.1);
+      s.rotation.y = rnd() * 6.283; s.receiveShadow = true; s.castShadow = true; scene.add(s);
+    }
+  }
+
+  // pines are instanced: one draw call per material for the whole forest
+  const pineMats = [], pineMatsFar = [];
+  const pine = (x, z, s, far) => {
+    const m = new THREE.Matrix4().compose(
+      new THREE.Vector3(x, 0, z),
+      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rnd() * 6.283),
+      new THREE.Vector3(1, 1, 1).multiplyScalar(baseScale('pine_sapling_small') * s));
+    (far ? pineMatsFar : pineMats).push(m);
+  };
+  const instanced = (model, mats, shadow) => {
+    const g = gltfs[model]; if (!g || !mats.length) return;
+    g.scene.updateMatrixWorld(true);
+    const byMat = new Map();
+    g.scene.traverse(o => {
+      if (!o.isMesh) return;
+      const gg = o.geometry.clone().applyMatrix4(o.matrixWorld);
+      if (!byMat.has(o.material)) byMat.set(o.material, []);
+      byMat.get(o.material).push(gg);
+    });
+    for (const [mat, list] of byMat) {
+      const merged = list.length > 1 ? mergeGeometries(list, false) : list[0];
+      const im = new THREE.InstancedMesh(merged, mat, mats.length);
+      mats.forEach((m, i) => im.setMatrixAt(i, m));
+      im.instanceMatrix.needsUpdate = true;
+      im.castShadow = shadow; im.receiveShadow = true;
+      scene.add(im);
+    }
+  };
+
+  // dense forest clusters inside the arena (concealment, exported as FORESTS)
+  for (const [fx, fz, fr] of FORESTS) {
+    for (let i = 0; i < 10; i++) {
+      const a = rnd() * 6.283, r = Math.sqrt(rnd()) * fr;
+      pine(fx + Math.cos(a) * r, fz + Math.sin(a) * r, rr(1.5, 2.4));
+    }
+    for (let i = 0; i < 6; i++) {
+      const a = rnd() * 6.283, r = Math.sqrt(rnd()) * fr;
+      add(rnd() < .5 ? 'shrub_01' : 'fern_02', fx + Math.cos(a) * r, fz + Math.sin(a) * r, rr(1.1, 1.8), rnd() * 6.283, false);
+    }
+    add('dead_tree_trunk_02', fx + rr(-1, 1), fz + rr(-1, 1), rr(.8, 1.1), rnd() * 6.283, true);
+  }
+
+  // natural arena edge: a wild forest-and-rock belt just outside the curb
+  const AX2 = 26.5, AZ2 = 27.2;
+  for (let i = 0; i < 30; i++) {
+    const a = (i / 30) * Math.PI * 2 + rr(-.05, .05);
+    const bx = Math.cos(a) * (AX2 + rr(3.5, 11)), bz = Math.sin(a) * (AZ2 + rr(3.5, 11));
+    const n = 3 + Math.floor(rnd() * 4);
+    for (let j = 0; j < n; j++)
+      pine(bx + rr(-3.2, 3.2), bz + rr(-3.2, 3.2), rr(1.6, 2.8), true);
+    if (rnd() < .4) add('boulder_01', bx + rr(-3, 3), bz + rr(-3, 3), rr(.9, 1.8), rnd() * 6.283, false);
+    if (rnd() < .25) add('dead_tree_trunk_02', bx + rr(-3, 3), bz + rr(-3, 3), rr(.9, 1.3), rnd() * 6.283, false);
+  }
+  instanced('pine_sapling_small', pineMats, true);
+  instanced('pine_sapling_small', pineMatsFar, false);
 
   return { ground, count: MODELS.length };
 }
