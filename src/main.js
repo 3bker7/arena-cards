@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CARDS, DECK, PORTRAITS, TEAM, buildUnit, buildTower, loadModels, makePortraits } from './units.js';
 import { FX, ring, updateRings } from './fx.js';
 import { sfx, unlockAudio } from './audio.js';
-import { loadEnv, loadProps, waterAt, dryPoint, riverC, CROSSINGS, CROSS_HW, RIVER_HW, FORESTS, LAKES, XK, setSceneryDensity, setPropBudget } from './env.js';
+import { loadEnv, loadProps, waterAt, dryPoint, riverC, CROSSINGS, CROSS_HW, RIVER_HW, FORESTS, LAKES, XK, setSceneryDensity, setTreeDensity, setPropBudget } from './env.js';
 import { createFog, BRUSH } from './fog.js';
 
 const Q = new URLSearchParams(location.search);
@@ -20,10 +20,12 @@ renderer.domElement.addEventListener('webglcontextlost', ev => {
   ev.preventDefault();
   window.__glLost = (window.__glLost || 0) + 1;
   console.error('webgl context lost, draw buffers are gone; waiting for restore');
+  showGlBanner();
 }, false);
 renderer.domElement.addEventListener('webglcontextrestored', () => {
   window.__glRestored = (window.__glRestored || 0) + 1;
   console.error('webgl context restored');
+  hideGlBanner();
   renderer.shadowMap.needsUpdate = true;
   scene.traverse(o => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { m.needsUpdate = true; }); });
 }, false);
@@ -763,59 +765,99 @@ function renderHand() {
 
   handEl.appendChild(sc);
 }
-// one pointer handler for the whole deck row: a tap selects a card, a drag across the row
-// cycles the selection. the old code only listened for pointerdown on each card, so a swipe
-// on a real phone did nothing at all.
+// the deck row owns its gestures. pointer events were not enough on his phone: the browser
+// took the horizontal drag as a page gesture before the handler ever saw a move, so the row
+// now listens to touch events directly, cancels them, and has arrows as a fallback that works
+// no matter what the browser does with gestures.
 let hd = null;
-const CARD_STEP = 62;   // px of horizontal travel per card
-function handIndexAt(x) {
+const CARD_STEP = 62;
+const handPrev = document.getElementById('handPrev');
+const handNext = document.getElementById('handNext');
+function handSelect(i) {
+  const n = hand.length;
+  if (!n) return;
+  i = Math.max(0, Math.min(n - 1, i));
+  selected = i; flameArmed = false; scoutArmed = false;
+  if (coachStep < 1) coach(1);
+  renderHand();
+}
+function handStep(d) {
+  const base = selected < 0 ? (d > 0 ? -1 : hand.length) : selected;
+  handSelect(base + d);
+}
+handPrev.addEventListener('touchstart', ev => { ev.preventDefault(); handStep(-1); }, { passive: false });
+handPrev.addEventListener('click', ev => { ev.preventDefault(); handStep(-1); });
+handNext.addEventListener('touchstart', ev => { ev.preventDefault(); handStep(1); }, { passive: false });
+handNext.addEventListener('click', ev => { ev.preventDefault(); handStep(1); });
+
+function handIndexAt(x, y) {
   const els = [...handEl.children];
   for (let i = 0; i < els.length; i++) {
     const r = els[i].getBoundingClientRect();
-    if (x >= r.left && x <= r.right) return i;
+    if (x >= r.left - 2 && x <= r.right + 2 && y >= r.top - 14 && y <= r.bottom + 14) return i;
   }
-  return -1;
+  let best = -1, bd = 1e9;
+  for (let i = 0; i < els.length; i++) {
+    const r = els[i].getBoundingClientRect();
+    const d = Math.hypot(x - (r.left + r.width / 2), y - (r.top + r.height / 2));
+    if (d < bd) { bd = d; best = i; }
+  }
+  return bd < 90 ? best : -1;
 }
-handEl.addEventListener('pointerdown', ev => {
-  if (ev.target.closest && ev.target.closest('.card') === null) return;
-  ev.preventDefault();
-  hd = { x0: ev.clientX, y0: ev.clientY, i0: handIndexAt(ev.clientX), moved: 0, steps: 0, id: ev.pointerId };
-  try { handEl.setPointerCapture(ev.pointerId); } catch (e) {}
-}, { passive: false });
-handEl.addEventListener('pointermove', ev => {
-  if (!hd || ev.pointerId !== hd.id) return;
-  const dx = ev.clientX - hd.x0, dy = ev.clientY - hd.y0;
-  hd.moved = Math.max(hd.moved, Math.hypot(dx, dy));
+function handStart(x, y) {
+  hd = { x0: x, y0: y, i0: handIndexAt(x, y), moved: 0, steps: 0, base: selected };
+}
+function handMove(x, y) {
+  if (!hd) return;
+  const dx = x - hd.x0, dy = y - hd.y0;
+  const d = Math.hypot(dx, dy);
+  if (d > hd.moved) hd.moved = d;
+  if (hd.moved < 10) return;
   const steps = Math.round(dx / CARD_STEP);
   if (steps !== hd.steps) {
     hd.steps = steps;
-    const n = handEl.children.length;
+    const n = hand.length;
     if (n) {
-      const base = hd.i0 < 0 ? 0 : hd.i0;
+      const base = hd.base < 0 ? (steps > 0 ? -1 : n) : hd.base;
       const next = Math.max(0, Math.min(n - 1, base + steps));
-      if (next !== selected) {
-        selected = next; flameArmed = false;
-        if (selected >= 0 && coachStep < 1) coach(1);
-        renderHand();
-      }
+      if (next !== selected) { selected = next; flameArmed = false; scoutArmed = false; if (coachStep < 1) coach(1); renderHand(); }
     }
   }
-  if (hd.moved > 10) ev.preventDefault();
-}, { passive: false });
-const handUp = (ev) => {
-  if (!hd || ev.pointerId !== hd.id) return;
-  const tap = hd.moved < 12;
-  const i = hd.i0;
+}
+function handEnd() {
+  if (!hd) return;
+  const tap = hd.moved < 12, i = hd.i0;
   hd = null;
-  if (!tap || i < 0) return;                 // a real drag already chose the card
+  if (!tap || i < 0) return;
   const n = hand.length;
   if (i < n) { selected = selected === i ? -1 : i; flameArmed = false; if (selected >= 0 && coachStep < 1) coach(1); }
   else if (i === n) { if (flameReady >= 1) { flameArmed = !flameArmed; selected = -1; } }
   else if (i === n + 1) { if (scoutReady >= 1 && mana[0] >= SCOUT_COST) { scoutArmed = !scoutArmed; selected = -1; flameArmed = false; } }
   renderHand();
-};
-handEl.addEventListener('pointerup', handUp);
-handEl.addEventListener('pointercancel', ev => { if (hd && ev.pointerId === hd.id) hd = null; });
+}
+handEl.addEventListener('touchstart', ev => {
+  if (!ev.touches.length) return;
+  ev.preventDefault();
+  const t = ev.touches[0];
+  handStart(t.clientX, t.clientY);
+}, { passive: false });
+handEl.addEventListener('touchmove', ev => {
+  if (!hd || !ev.touches.length) return;
+  ev.preventDefault();
+  const t = ev.touches[0];
+  handMove(t.clientX, t.clientY);
+}, { passive: false });
+handEl.addEventListener('touchend', ev => { ev.preventDefault(); handEnd(); }, { passive: false });
+handEl.addEventListener('touchcancel', () => { hd = null; }, { passive: true });
+// mouse and pen still work through pointer events; touch is handled above
+handEl.addEventListener('pointerdown', ev => {
+  if (ev.pointerType === 'touch') return;
+  ev.preventDefault();
+  handStart(ev.clientX, ev.clientY);
+  try { handEl.setPointerCapture(ev.pointerId); } catch (e) {}
+});
+handEl.addEventListener('pointermove', ev => { if (ev.pointerType === 'touch') return; handMove(ev.clientX, ev.clientY); });
+handEl.addEventListener('pointerup', ev => { if (ev.pointerType === 'touch') return; handEnd(); });
 
 function updHUD() {
   document.getElementById('timer').textContent = `${Math.floor(Math.max(0, DUR - time) / 60)}:${String(Math.max(0, Math.floor(DUR - time) % 60)).padStart(2, '0')}`;
@@ -1044,19 +1086,47 @@ function enemyVision() {
 
 // ---------- adaptive quality: watches real frame time and steps the renderer down, never gameplay or the camera
 const QL = [
-  { dpr: 1.5,  shadow: Q.has('lowshadow') ? 1024 : 2048, shadows: true,  density: 1,  label: 'full' },
-  { dpr: 1.25, shadow: Q.has('lowshadow') ? 1024 : 2048, shadows: true,  density: 1,  label: 'pixel 1.25' },
-  { dpr: 1.25, shadow: 1024, shadows: true,  density: 1,  label: 'shadow 1k' },
-  { dpr: 1.25, shadow: 1024, shadows: false, density: 1,  label: 'shadow off' },
-  { dpr: 1,    shadow: 1024, shadows: false, density: .6, label: 'props 60%', budget: 1e9 },
-  { dpr: 1,    shadow: 1024, shadows: false, density: .3, label: 'props 30%', budget: 1.2e5 },
+  // step-down order: shadows first, then resolution, then the smoke, then prop detail.
+  // the forest is the look of the game, so it thins only at the very end and never below
+  // a stand that still reads as forest.
+  { dpr: 1.5,  shadow: Q.has('lowshadow') ? 1024 : 2048, shadows: true,  tree: 1, cover: 1, smoke: 1, label: 'full' },
+  { dpr: 1.25, shadow: Q.has('lowshadow') ? 1024 : 2048, shadows: true,  tree: 1, cover: 1, smoke: 1, label: 'pixel 1.25' },
+  { dpr: 1.25, shadow: 1024, shadows: true,  tree: 1, cover: 1, smoke: 1, label: 'shadow 1k' },
+  { dpr: 1.25, shadow: 1024, shadows: false, tree: 1, cover: 1, smoke: 1, label: 'shadow off' },
+  { dpr: 1,    shadow: 1024, shadows: false, tree: 1, cover: 1, smoke: 1, label: 'pixel 1.0' },
+  { dpr: 1,    shadow: 1024, shadows: false, tree: 1, cover: 1, smoke: .5, label: 'smoke half' },
+  { dpr: 1,    shadow: 1024, shadows: false, tree: 1, cover: .7, smoke: .5, label: 'props 70%', budget: 1.7e5 },
+  { dpr: 1,    shadow: 1024, shadows: false, tree: .9, cover: .5, smoke: .5, label: 'props 45%', budget: 1.0e5 },
 ];
+// on-screen feedback so a phone screenshot tells us what happened: a context loss banner,
+// a short line whenever the quality controller steps down, and a live fps corner
+const glBannerEl = document.getElementById('glBanner');
+const qToastEl = document.getElementById('qToast');
+const fpsBoxEl = document.getElementById('fpsBox');
+function showGlBanner() {
+  if (!glBannerEl) return;
+  const t = new Date().toLocaleTimeString('en-GB');
+  glBannerEl.textContent = 'فقد الجهاز سياق الرسومات (WebGL) — ' + t + ' — الجودة: ' + QL[qLevel].label + ' — fps ' + (lastFps || 0).toFixed(0);
+  glBannerEl.style.display = 'block';
+}
+function hideGlBanner() { if (glBannerEl) setTimeout(() => { glBannerEl.style.display = 'none'; }, 2500); }
+let qToastT = null;
+function showQToast(msg) {
+  if (!qToastEl) return;
+  qToastEl.textContent = msg; qToastEl.style.display = 'block';
+  clearTimeout(qToastT); qToastT = setTimeout(() => { qToastEl.style.display = 'none'; }, 4500);
+}
+if (fpsBoxEl) {
+  if (Q.has('nofps')) fpsBoxEl.style.display = 'none';
+  else setInterval(() => { fpsBoxEl.textContent = (lastFps || 0).toFixed(0) + ' fps'; }, 500);
+}
 let qLevel = 0, qApplied = false;
 const qBad = new Set();
 let qUpTo = -1, qUpAt = -99, lastFps = 0;
 function applyQuality(i) {
   i = Math.max(0, Math.min(QL.length - 1, i));
   const q = QL[i];
+  const prevLevel = qLevel;
   const changed = i !== qLevel || !qApplied;
   qLevel = i; qApplied = true;
   if (changed) {
@@ -1070,8 +1140,11 @@ function applyQuality(i) {
       sun.shadow.mapSize.set(q.shadow, q.shadow);
       if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
     }
-    setSceneryDensity(q.density);
+    setTreeDensity(q.tree);
+    setSceneryDensity(q.cover);
     setPropBudget(q.budget || 1e9);
+    fog.setDetail(q.smoke);
+    if (i > prevLevel) showQToast('خُفّضت الجودة إلى ' + q.label + ' · fps ' + (lastFps || 0).toFixed(0));
   }
   return changed;
 }
@@ -1104,7 +1177,7 @@ function qualityTick(dt0) {
   if (perfWin.cool > 0) { perfWin.cool--; return; }
   qualityJudge(fps);
 }
-envReady.then(() => { setSceneryDensity(QL[qLevel].density); setPropBudget(QL[qLevel].budget || 1e9); });
+envReady.then(() => { setTreeDensity(QL[qLevel].tree); setSceneryDensity(QL[qLevel].cover); setPropBudget(QL[qLevel].budget || 1e9); });
 window.__quality = { level: () => qLevel, label: () => QL[qLevel].label, set: applyQuality, sim: f => { for (let i = 0; i < 6; i++) qualityJudge(f); }, fps: () => lastFps, bad: () => [...qBad] };
 
 // ---------- loop
@@ -1169,4 +1242,19 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
   fitCamera();
 });
+// ?diag on the URL shows a small readout of exactly what the device is doing, so a phone
+// that freezes or goes dark can be diagnosed from a screenshot instead of a guess
+if (Q.has('diag')) {
+  const el = document.createElement('div');
+  el.style.cssText = 'position:fixed;left:6px;top:6px;z-index:99999;background:rgba(0,0,0,.74);color:#9fe8ff;font:11px/1.4 monospace;padding:6px 8px;border-radius:6px;white-space:pre;pointer-events:none';
+  document.body.appendChild(el);
+  setInterval(() => {
+    const r = renderer.info.render;
+    const heap = performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : -1;
+    el.textContent = 'fps ' + (lastFps || 0).toFixed(1) + '  q ' + QL[qLevel].label + '  dpr ' + renderer.getPixelRatio()
+      + '\ntris ' + Math.round(r.triangles / 1000) + 'k  calls ' + r.calls
+      + '\ngl lost ' + (window.__glLost || 0) + '  restored ' + (window.__glRestored || 0)
+      + '\nheap ' + (heap < 0 ? 'n/a' : heap + ' MB') + '  ' + (navigator.hardwareConcurrency || '?') + ' cores';
+  }, 500);
+}
 frame();

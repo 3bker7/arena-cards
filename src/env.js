@@ -100,7 +100,12 @@ export function setPropBudget(keep) {
   }
 }
 export function setSceneryDensity(k) {
-  for (const im of SCENERY) im.count = Math.max(0, Math.round((im.userData.full || im.count) * k));
+  for (const im of SCENERY) { if (im.userData.trees) continue; im.count = Math.max(0, Math.round((im.userData.full || im.count) * k)); }
+}
+// the forest is the look of this game: it thins, but it never drops below a readable stand
+export function setTreeDensity(k) {
+  const kk = Math.max(.8, Math.min(1, k));
+  for (const im of SCENERY) { if (!im.userData.trees) continue; im.count = Math.max(0, Math.round((im.userData.full || im.count) * kk)); }
 }
 
 export async function loadEnv(scene, renderer) {
@@ -382,7 +387,7 @@ export async function loadEnv(scene, renderer) {
       L.forEach((m, i) => { im.setMatrixAt(i, m); const v = .86 + trnd() * .28; im.setColorAt(i, cc.setRGB(v, v * (.98 + trnd() * .06), v * .96)); });
       im.instanceMatrix.needsUpdate = true; if (im.instanceColor) im.instanceColor.needsUpdate = true;
       im.castShadow = shadow; im.receiveShadow = true; scene.add(im);
-      im.userData.full = im.count; SCENERY.push(im);
+      im.userData.full = im.count; im.userData.trees = true; SCENERY.push(im);
     }
   };
   const pineMats = treeMats, pineMatsFar = treeMatsFar;

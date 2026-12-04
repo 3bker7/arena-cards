@@ -6,7 +6,7 @@
 <title>Arena</title>
 <style>
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-  html,body{margin:0;height:100%;background:#0b0d12;overflow:hidden;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;color:#fff;touch-action:none}
+  html,body{margin:0;height:100%;background:#0b0d12;overflow:hidden;overscroll-behavior:none;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;color:#fff;touch-action:none}
   #app{position:fixed;inset:0}
   canvas{display:block;width:100%;height:100%}
   #top{position:fixed;top:0;left:0;right:0;display:flex;justify-content:center;gap:10px;padding:8px 10px;pointer-events:none;z-index:5}
@@ -15,8 +15,8 @@
   #score .c{display:flex;align-items:center;gap:4px;font-size:15px;font-weight:800}
   #score .me{color:#6ea8ff}#score .foe{color:#ff6b7a}
   #hint{position:fixed;left:0;right:0;bottom:132px;text-align:center;font-size:13px;color:#cfd8e6;opacity:.85;pointer-events:none;z-index:4;text-shadow:0 1px 4px #000}
-  #hand{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;align-items:flex-end;gap:8px;padding:8px 10px 10px;z-index:6}
-  .card{position:relative;width:74px;height:96px;border-radius:12px;background:linear-gradient(180deg,#1a2233,#0e1420);border:2px solid #3a4a63;box-shadow:0 6px 16px #000a,inset 0 0 0 1px #ffffff12;cursor:pointer;transition:transform .08s,box-shadow .08s,border-color .08s;overflow:hidden;flex:0 0 auto}
+  #hand{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;align-items:flex-end;gap:8px;padding:8px 10px 10px;z-index:6;touch-action:none;overscroll-behavior:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+  .card{position:relative;width:74px;height:96px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;border-radius:12px;background:linear-gradient(180deg,#1a2233,#0e1420);border:2px solid #3a4a63;box-shadow:0 6px 16px #000a,inset 0 0 0 1px #ffffff12;cursor:pointer;transition:transform .08s,box-shadow .08s,border-color .08s;overflow:hidden;flex:0 0 auto}
   .card:before{content:"";position:absolute;inset:0;background:radial-gradient(120% 80% at 50% 0%,var(--c,#4a7bd8)44,transparent 70%);opacity:.55}
   .card.sel{transform:translateY(-10px);border-color:#ffd34d;box-shadow:0 10px 22px #000b,0 0 0 2px #ffd34d88}
   .card.off{filter:grayscale(.6) brightness(.62)}
@@ -93,6 +93,12 @@
 #load .track{width:min(300px,70vw);height:8px;border-radius:6px;background:#182031;overflow:hidden;border:1px solid #2b3648}
 #load .fill{height:100%;width:4%;background:linear-gradient(90deg,#a24bff,#ffd34d);transition:width .25s ease}
 #load .pct{font-size:12px;font-weight:800;color:#cfd8e6;letter-spacing:1px}
+  #handPrev,#handNext{position:fixed;bottom:40px;z-index:8;width:38px;height:54px;border-radius:12px;border:1px solid #3a4a63;background:#111826d0;color:#dfe8f6;font-size:22px;line-height:1;display:flex;align-items:center;justify-content:center;touch-action:none;user-select:none;-webkit-user-select:none;padding:0}
+  #handPrev{left:2px}#handNext{right:2px}
+  #handPrev:active,#handNext:active{background:#22304a}
+  #glBanner{position:fixed;left:8px;right:8px;top:64px;z-index:40;background:#7a1020ee;border:1px solid #ff5a70;border-radius:10px;padding:10px 12px;font-size:13px;font-weight:700;line-height:1.45;color:#fff;display:none;text-align:right;direction:rtl}
+  #qToast{position:fixed;left:50%;transform:translateX(-50%);bottom:150px;z-index:30;background:#0e1624dd;border:1px solid #33445c;border-radius:10px;padding:6px 12px;font-size:12px;color:#cfe0f5;display:none;white-space:nowrap}
+  #fpsBox{position:fixed;left:8px;top:8px;z-index:9;font:11px/1.2 monospace;color:#9fe8ff;background:#000a;padding:3px 6px;border-radius:6px;pointer-events:none}
 </style>
 </head>
 <body>
@@ -107,6 +113,11 @@
 <div id="surge"><b>مانا مضاعفة!<small>آخر دقيقة: المانا بتتشحن ضعف السرعة</small></b></div>
 <div id="coach"><div></div></div>
 <div id="hand"></div>
+<button id="handPrev" aria-label="السابق">‹</button>
+<button id="handNext" aria-label="التالي">›</button>
+<div id="glBanner"></div>
+<div id="qToast"></div>
+<div id="fpsBox"></div>
 <div id="deck"><h1 class="logo">ARENA</h1><div class="tag">معركة أبراج في الوقت الحقيقي ضد الكمبيوتر. المانا بتتشحن مع الوقت، انزل قواتك بذكاء وهدّ أبراج الخصم قبل ما ينتهي الوقت.</div><div class="how"><div><b>1</b>المانا بتتشحن لوحدها</div><div><b>2</b>اضغط كارت</div><div><b>3</b>اضغط مكان في ساحتك</div></div><div class="lab big">اختر الصعوبة</div><div id="levels"><button data-lv="1">سهل</button><button data-lv="2">متوسط</button><button data-lv="3">صعب</button></div><h2>جهّز حراس الأبراج</h2><div class="lab">البرج الشمال (يسار)</div><div class="slotrow" data-side="-1"></div><div class="lab">البرج اليمين</div><div class="slotrow" data-side="1"></div><button id="startBtn">ابدأ المعركة</button></div>
 <div id="choice"><div class="box"><h2>اختر مصير البرج</h2><div class="row"><button id="chRaze">تهديم وشعلة</button><button id="chOcc">احتلال بـ 3 قوات</button></div></div></div>
 <div id="msg"><h1></h1><button id="again">العب تاني</button></div>
