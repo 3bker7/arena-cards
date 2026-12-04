@@ -310,6 +310,7 @@ export function buildTower(team, king, variant) {
   g.userData.gate = door;
 
   // defenders standing on the platform, silhouettes readable at the game camera
+  const figs = [];
   if (variant) {
     const n = 3;
     for (let i = 0; i < n; i++) {
@@ -318,9 +319,9 @@ export function buildTower(team, king, variant) {
       f.position.set(Math.sin(a) * r * .52, h + .5, Math.cos(a) * r * .52);
       f.rotation.y = a + Math.PI;
       f.scale.setScalar(1.15);
-      g.add(f);
+      g.add(f); figs.push(f);
     }
   }
-  g.userData.flag = flag; g.userData.h = h;
+  g.userData.flag = flag; g.userData.h = h; g.userData.figs = figs;
   return g;
 }

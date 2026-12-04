@@ -138,10 +138,12 @@ let mana = [10, 10], crowns = [0, 0], time = 0, over = false, winner = -1;
 function towerAt(team, king, side = 1) {
   const x0 = king ? 0 : side * 18;
   const z0 = (team === 0 ? 1 : -1) * (king ? 16 : 12.5) * SPACING;
-  const variant = king ? null : (team === 0 ? (side > 0 ? 'archer' : 'mage') : null);
+  const variant = king ? null : ((team === 0 ? side > 0 : side < 0) ? 'archer' : 'mage');
   const e = {
     tower: true, king, side, team, x: x0, z: z0,
     hp: king ? 3600 : 2200, maxhp: king ? 3600 : 2200, r: king ? 4.2 : 3.0, cd: 0, dead: false,
+    gateMax: king ? 0 : 650, gateHp: king ? 0 : 650, gateBroken: !!king,
+    defAlive: king ? 0 : 3, defHp: king ? 0 : 240, defMax: 240, defCd: 0, defDmg: 42, defRange: 6.8,
     obj: buildTower(team, king, variant)
   };
   e.obj.position.set(e.x, 0, e.z); scene.add(e.obj); ents.push(e); return e;
@@ -161,10 +163,37 @@ function spawnUnit(type, team, x, z, delay = 0) {
 function dist(a, b) { return Math.hypot(a.x - b.x, a.z - b.z); }
 const kingLocked = (o) => !!(o.tower && o.king && ents.some(t => t.tower && !t.king && !t.dead && t.team === o.team));
 
+function breakGate(e) {
+  if (e.obj && e.obj.userData.gate) e.obj.userData.gate.visible = false;
+  FX.burst(e.x, 1.2, e.z, 0xd8c090, 16, 6, .6, 1.1);
+  ring(scene, e.x, e.z, 0xffd08a, 2.6, .5);
+}
+function killDefender(e) {
+  const figs = e.obj && e.obj.userData.figs;
+  if (figs && figs.length) figs.pop().visible = false;
+  FX.burst(e.x, 3.4, e.z, 0xffd0a0, 10, 4, .5, .9);
+}
+
 function damage(e, amt, src) {
   if (e.dead || over) return;
   if (kingLocked(e)) return;
   if (e.C && e.C.shield && src && src.C && src.C.ranged) amt *= .45;
+  if (e.tower && !e.king && !e.gateBroken) {
+    e.gateHp -= amt;
+    FX.burst(e.x, 1.4, e.z, 0xc8b48a, 4, 3, .3, .6);
+    if (e.gateHp <= 0) { e.gateHp = 0; e.gateBroken = true; breakGate(e); }
+    return;
+  }
+  if (e.tower && !e.king && e.defAlive > 0) {
+    let left = amt;
+    while (left > 0 && e.defAlive > 0) {
+      if (left >= e.defHp) { left -= e.defHp; e.defAlive--; e.defHp = e.defMax; killDefender(e); }
+      else { e.defHp -= left; left = 0; }
+    }
+    FX.burst(e.x, 3.2, e.z, 0xffd0a0, 4, 3, .3, .6);
+    if (e.defAlive <= 0) die(e, src);
+    return;
+  }
   e.hp -= amt;
   FX.burst(e.x, e.tower ? 2.6 : 1.4 * (e.C && e.C.scale || 1), e.z, e.tower ? 0xffe0a0 : 0xff9a7a, e.tower ? 9 : 6, 4, .38, .8);
   if (e.hp <= 0 && !e.dead) die(e, src);
@@ -393,6 +422,13 @@ function step(dt) {
   for (const e of ents) {
     if (e.dead) continue;
     if (e.tower) {
+      if (e.defAlive > 0) {
+        e.defCd -= dt;
+        if (e.defCd <= 0) {
+          const t = nearestFoe(e, e.defRange, false);
+          if (t) { e.defCd = 1.1; damage(t, e.defDmg, e); FX.burst(t.x, 1.0, t.z, 0x9ec8ff, 4, 3, .3, .6); }
+        }
+      }
       e.cd -= dt;
       if (e.cd <= 0) {
         const t = nearestFoe(e, 9.0, false);
