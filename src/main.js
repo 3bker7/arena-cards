@@ -690,6 +690,8 @@ Promise.all([envReady, modelsReady]).finally(() => {
   requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => { window.__ready = true; }, 300)));
 });
 
+window.__scene = scene;
+window.__info = renderer.info;
 window.__game = { ents, mana, state: () => ({ over, crowns, t: time, winner }) };
 window.__dbg = {
   play, aiStep, fitCheck, resolveChoice, fillSlot, start: startMatch, get started() { return started; }, guardPick,

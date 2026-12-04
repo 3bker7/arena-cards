@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-const MODELS = ['boulder_01', 'rock_moss_set_01', 'dead_tree_trunk_02', 'shrub_01', 'fern_02', 'wooden_barrels_01', 'modular_fort_01', 'pine_sapling_small'];
+const MODELS = ['boulder_01', 'rock_moss_set_01', 'dead_tree_trunk_02', 'shrub_01', 'fern_02', 'wooden_barrels_01', 'modular_fort_01'];
 const BASE = import.meta.env.BASE_URL || './';
 
 let seed = 20261204;
@@ -52,6 +52,38 @@ function clearOf(x, z) {
   return true;
 }
 
+
+// vertex-clustering decimation: the scans are 30k-400k triangles each and get repeated dozens of times
+const GRID = { boulder_01: 22, rock_moss_set_01: 26, dead_tree_trunk_02: 34, shrub_01: 12, fern_02: 16, wooden_barrels_01: 40, modular_fort_01: 34, pine_sapling_small: 8 };
+function simplify(geo, N) {
+  const pos = geo.attributes.position, uv = geo.attributes.uv, idx = geo.index;
+  const n = pos.count;
+  if (n < 300) return geo;
+  geo.computeBoundingBox();
+  const bb = geo.boundingBox, size = new THREE.Vector3(); bb.getSize(size);
+  const cell = Math.max(size.x, size.y, size.z) / N;
+  const map = new Map(), remap = new Int32Array(n), P = [], U = [], C = [];
+  for (let i = 0; i < n; i++) {
+    const kx = Math.floor((pos.getX(i) - bb.min.x) / cell), ky = Math.floor((pos.getY(i) - bb.min.y) / cell), kz = Math.floor((pos.getZ(i) - bb.min.z) / cell);
+    const key = kx + ',' + ky + ',' + kz;
+    let j = map.get(key);
+    if (j === undefined) { j = P.length / 3; map.set(key, j); P.push(0, 0, 0); U.push(0, 0); C.push(0); }
+    remap[i] = j; P[j * 3] += pos.getX(i); P[j * 3 + 1] += pos.getY(i); P[j * 3 + 2] += pos.getZ(i);
+    if (uv) { U[j * 2] += uv.getX(i); U[j * 2 + 1] += uv.getY(i); } C[j]++;
+  }
+  for (let j = 0; j < C.length; j++) { P[j*3] /= C[j]; P[j*3+1] /= C[j]; P[j*3+2] /= C[j]; U[j*2] /= C[j]; U[j*2+1] /= C[j]; }
+  const out = [], tri = idx ? idx.count : n;
+  for (let t = 0; t < tri; t += 3) {
+    const a = remap[idx ? idx.getX(t) : t], b = remap[idx ? idx.getX(t + 1) : t + 1], c = remap[idx ? idx.getX(t + 2) : t + 2];
+    if (a !== b && b !== c && a !== c) out.push(a, b, c);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  if (uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+  g.setIndex(out); g.computeVertexNormals();
+  return g;
+}
+
 export async function loadEnv(scene, renderer) {
   const loader = new GLTFLoader();
   const gltfs = {};
@@ -59,6 +91,15 @@ export async function loadEnv(scene, renderer) {
     try { gltfs[m] = await loader.loadAsync(`${BASE}models/${m}_1k.gltf`); }
     catch (e) { console.warn('env model failed', m, e); }
   }));
+
+  let trisBefore = 0, trisAfter = 0;
+  for (const m of Object.keys(gltfs)) gltfs[m].scene.traverse(o => {
+    if (!o.isMesh || !GRID[m] || m === 'pine_sapling_small') return;
+    trisBefore += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3;
+    o.geometry = simplify(o.geometry, GRID[m]);
+    trisAfter += o.geometry.index.count / 3;
+  });
+  window.__envTris = [trisBefore, trisAfter];
 
   // ground
   const tl = new THREE.TextureLoader();
@@ -92,19 +133,38 @@ export async function loadEnv(scene, renderer) {
   }));
   scene.add(sky);
 
-  const SIZE = { boulder_01: 3.0, rock_moss_set_01: 2.4, dead_tree_trunk_02: 5.0, shrub_01: 1.5, fern_02: 1.1, wooden_barrels_01: 1.7, modular_fort_01: 4.2, pine_sapling_small: 3.0 };
+  const SIZE = { boulder_01: 3.0, rock_moss_set_01: 2.4, dead_tree_trunk_02: 5.0, shrub_01: 1.5, fern_02: 1.1, wooden_barrels_01: 1.7, modular_fort_01: 4.2 };
   const bboxCache = {};
   const baseScale = (model) => {
     const g = gltfs[model]; if (!g) return 1;
     if (!bboxCache[model]) { const bb = new THREE.Box3().setFromObject(g.scene); const sz = new THREE.Vector3(); bb.getSize(sz); bboxCache[model] = Math.max(sz.x, sz.y, sz.z) || 1; }
     return (SIZE[model] || 2) / bboxCache[model];
   };
+  // static dressing is baked per material into a few big meshes: one draw call each instead of one per mesh
+  const baked = new Map();   // material -> geometries
   const add = (model, x, z, s, rotY, shadow) => {
     const g = gltfs[model]; if (!g) return;
-    const c = g.scene.clone(true);
-    c.position.set(x, 0, z); c.rotation.y = rotY; c.scale.setScalar(baseScale(model) * s);
-    c.traverse(o => { if (o.isMesh) { o.castShadow = !!shadow; o.receiveShadow = true; } });
-    scene.add(c);
+    const k = baseScale(model) * s;
+    const M4 = new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotY), new THREE.Vector3(k, k, k));
+    g.scene.updateMatrixWorld(true);
+    g.scene.traverse(o => {
+      if (!o.isMesh) return;
+      const geo = o.geometry.clone();
+      for (const name of Object.keys(geo.attributes)) if (!['position', 'normal', 'uv'].includes(name)) geo.deleteAttribute(name);
+      if (!geo.attributes.uv) geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(geo.attributes.position.count * 2), 2));
+      if (!geo.attributes.normal) geo.computeVertexNormals();
+      geo.applyMatrix4(new THREE.Matrix4().multiplyMatrices(M4, o.matrixWorld));
+      const ng = geo.index ? geo.toNonIndexed() : geo;
+      if (!baked.has(o.material)) baked.set(o.material, []);
+      baked.get(o.material).push(ng);
+    });
+  };
+  const bakeAll = () => {
+    for (const [mat, list] of baked) {
+      const merged = mergeGeometries(list, false); if (!merged) continue;
+      const m = new THREE.Mesh(merged, mat); m.castShadow = true; m.receiveShadow = true; scene.add(m);
+    }
+    window.__bakedMeshes = baked.size;
   };
 
   const place = (model, count, smin, smax, shadow) => {
@@ -228,15 +288,17 @@ export async function loadEnv(scene, renderer) {
   const AX2 = 26.5, AZ2 = 27.2;
   for (let i = 0; i < 30; i++) {
     const a = (i / 30) * Math.PI * 2 + rr(-.05, .05);
-    const bx = Math.cos(a) * (AX2 + rr(3.5, 11)), bz = Math.sin(a) * (AZ2 + rr(3.5, 11));
-    const n = 3 + Math.floor(rnd() * 4);
+    const near = Math.sin(a) > .25;             // camera side: keep it low and further out so the near towers stay readable
+    const bx = Math.cos(a) * (AX2 + (near ? rr(7, 13) : rr(4, 11))), bz = Math.sin(a) * (AZ2 + (near ? rr(7, 13) : rr(4, 11)));
+    const n = near ? 2 : 3 + Math.floor(rnd() * 3);
     for (let j = 0; j < n; j++)
-      pine(bx + rr(-3.2, 3.2), bz + rr(-3.2, 3.2), rr(1.3, 2.3), true);
+      pine(bx + rr(-3.2, 3.2), bz + rr(-3.2, 3.2), near ? rr(.9, 1.4) : rr(1.3, 2.2), true);
     if (rnd() < .4) add('boulder_01', bx + rr(-3, 3), bz + rr(-3, 3), rr(.9, 1.8), rnd() * 6.283, false);
     if (rnd() < .25) add('dead_tree_trunk_02', bx + rr(-3, 3), bz + rr(-3, 3), rr(.9, 1.3), rnd() * 6.283, false);
   }
   instanced('pine_sapling_small', pineMats, true);
   instanced('pine_sapling_small', pineMatsFar, false);
 
+  bakeAll();
   return { ground, count: MODELS.length };
 }
