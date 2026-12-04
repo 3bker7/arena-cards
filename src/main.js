@@ -124,7 +124,7 @@ scene.add(sun);
 
 const BASE = import.meta.env.BASE_URL || './';
 const envReady = loadEnv(scene, renderer).catch(e => console.warn('env', e));
-const modelsReady = loadModels(BASE).catch(e => console.warn('models', e));
+const modelsReady = loadModels().catch(e => console.warn('models', e));
 
 FX.init(scene);
 const fog = createFog(scene, W, L);

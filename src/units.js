@@ -2,22 +2,22 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { assetURL } from './asseturl.js';
 
 const MODELS = {};
-export async function loadModels(base) {
+export async function loadModels() {
   const ld = new GLTFLoader();
   for (const n of ['casters/blocky_05_wizard', 'casters/blocky_19_princess', 'casters/blocky_01_hero']) {
-    try { MODELS[n.split('/')[1]] = await ld.loadAsync(base + 'models/' + n + '.glb'); }
+    try { MODELS[n.split('/')[1]] = await ld.loadAsync(assetURL('models/' + n + '.glb')); }
     catch (e) { console.warn('caster model fail', n, e); }
   }
   for (const n of ['Soldier', 'Parrot']) {
-    try { MODELS[n] = await ld.loadAsync(base + 'models/' + n + '.glb'); }
+    try { MODELS[n] = await ld.loadAsync(assetURL('models/' + n + '.glb')); }
     catch (e) { console.warn('model fail', n, e); }
   }
 }
 
-const _BASE = (import.meta.env && import.meta.env.BASE_URL) || './';
-const stoneTex = new THREE.TextureLoader().load(_BASE + 'tex/rocky_terrain_02_Diffuse.jpg');
+const stoneTex = new THREE.TextureLoader().load(assetURL('tex/rocky_terrain_02_Diffuse.jpg'));
 stoneTex.wrapS = stoneTex.wrapT = THREE.RepeatWrapping; stoneTex.repeat.set(2.5, 1.6);
 stoneTex.colorSpace = THREE.SRGBColorSpace;
 const stoneTex2 = stoneTex.clone(); stoneTex2.needsUpdate = true; stoneTex2.repeat.set(3.4, 2.2);

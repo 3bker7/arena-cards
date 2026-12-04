@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { assetURL } from './asseturl.js';
 
 const MODELS = ['boulder_01', 'rock_moss_set_01', 'dead_tree_trunk_02', 'shrub_01', 'fern_02', 'wooden_barrels_01', 'modular_fort_01'];
 const BASE = import.meta.env.BASE_URL || './';
@@ -91,7 +92,7 @@ export async function loadEnv(scene, renderer) {
   const loader = new GLTFLoader();
   const gltfs = {};
   await Promise.all(MODELS.map(async m => {
-    try { gltfs[m] = await loader.loadAsync(`${BASE}models/${m}_1k.gltf`); }
+    try { gltfs[m] = await loader.loadAsync(assetURL(`models/${m}_1k.gltf`)); }
     catch (e) { console.warn('env model failed', m, e); }
   }));
 
@@ -107,9 +108,9 @@ export async function loadEnv(scene, renderer) {
   // ground
   const tl = new THREE.TextureLoader();
   const [diff, nor, rough] = await Promise.all([
-    tl.loadAsync(`${BASE}tex/rocky_terrain_02_Diffuse.jpg`).catch(() => null),
-    tl.loadAsync(`${BASE}tex/rocky_terrain_02_nor_gl.jpg`).catch(() => null),
-    tl.loadAsync(`${BASE}tex/rocky_terrain_02_Rough.jpg`).catch(() => null),
+    tl.loadAsync(assetURL('tex/rocky_terrain_02_Diffuse.jpg')).catch(() => null),
+    tl.loadAsync(assetURL('tex/rocky_terrain_02_nor_gl.jpg')).catch(() => null),
+    tl.loadAsync(assetURL('tex/rocky_terrain_02_Rough.jpg')).catch(() => null),
   ]);
   for (const t of [diff, nor, rough]) if (t) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(18, 18); t.anisotropy = 4; if (t.colorSpace !== undefined) t.colorSpace = THREE.SRGBColorSpace; }
   const gmat = new THREE.MeshStandardMaterial({
