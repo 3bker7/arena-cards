@@ -602,20 +602,70 @@ renderer.domElement.addEventListener('pointerdown', ev => {
   }
   if (selected < 0) return;
   const k = hand[selected];
+  if (CARDS[k] && CARDS[k].kind === 'unit') {
+    const t = ents.find(e => e.tower && !e.king && e.owner === 0 && e.garrison.length < 3 && Math.hypot(e.x - hit.x, e.z - hit.z) < e.r * 1.15);
+    if (t && mana[0] >= CARDS[k].cost) {
+      mana[0] -= CARDS[k].cost; fillSlot(t, k);
+      ring(scene, t.x, t.z, 0x2f7cff, 1.9, .5);
+      FX.burst(t.x, 3.4, t.z, 0x9ec8ff, 8, 4, .4, .8);
+      deck.push(k); hand[selected] = deck.shift(); selected = -1; renderHand();
+      return;
+    }
+  }
   if (play(k, 0, hit.x, hit.z)) {
     deck.push(k); hand[selected] = deck.shift(); selected = -1; renderHand();
   }
 });
 
+// ---------- pre-match deck screen
+let started = Q.has('skipdeck');
+const guardPick = { '-1': 'wizard', '1': 'archers' };
+function applyGuards() {
+  for (const t of ents) {
+    if (!t.tower || t.king || t.team !== 0) continue;
+    t.garrison = [];
+    (t.obj.userData.figs || []).forEach(f => { f.visible = false; });
+    fillSlot(t, guardPick[t.side > 0 ? '1' : '-1']);
+  }
+}
+function buildDeckScreen() {
+  const wrap = document.getElementById('deck');
+  if (!wrap) return;
+  const kinds = ['archers', 'wizard', 'knight', 'giant', 'lancer', 'bulwark'];
+  for (const side of ['-1', '1']) {
+    const row = wrap.querySelector('[data-side="' + side + '"]');
+    if (!row) continue;
+    row.innerHTML = '';
+    for (const k of kinds) {
+      const b = document.createElement('button');
+      b.className = 'g' + (guardPick[side] === k ? ' sel' : '');
+      b.innerHTML = '<span class="ic">' + (PORTRAITS[k] ? '<img src="' + PORTRAITS[k] + '">' : CARDS[k].ic) + '</span><span class="nm">' + CARDS[k].name + '</span>';
+      b.addEventListener('click', ev => { ev.preventDefault(); guardPick[side] = k; buildDeckScreen(); });
+      row.appendChild(b);
+    }
+  }
+}
+function startMatch() {
+  if (started) return;
+  started = true;
+  const d = document.getElementById('deck');
+  if (d) d.classList.remove('on');
+  applyGuards();
+  renderHand();
+}
+
 // ---------- loop
 const clock = new THREE.Clock();
 function frame() {
   const dt = Math.min(.05, clock.getDelta());
-  step(dt);
+  if (started) step(dt);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
 renderHand(); updHUD();
+buildDeckScreen();
+if (started) startMatch(); else { const d = document.getElementById('deck'); if (d) d.classList.add('on'); }
+document.getElementById('startBtn').addEventListener('click', ev => { ev.preventDefault(); startMatch(); });
 fitCamera();
 document.getElementById('again').addEventListener('click', () => location.reload());
 Promise.all([envReady, modelsReady]).finally(() => {
@@ -626,7 +676,7 @@ Promise.all([envReady, modelsReady]).finally(() => {
 
 window.__game = { ents, mana, state: () => ({ over, crowns, t: time, winner }) };
 window.__dbg = {
-  play, aiStep, fitCheck, resolveChoice, fillSlot,
+  play, aiStep, fitCheck, resolveChoice, fillSlot, start: startMatch, get started() { return started; }, guardPick,
   get pendingTower() { return pendingTower; },
   get ents() { return ents; }, get mana() { return mana; }, get hand() { return hand; }, get time() { return time; }, get over() { return over; },
   get flames() { return FLAMES; }, get flameReady() { return flameReady; }, placeFlame(x, z) { placeFlame(x, z); flameReady = 0; flameT = FLAME_CHARGE; },

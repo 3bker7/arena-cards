@@ -27,6 +27,17 @@
   #manabar{position:fixed;left:0;right:0;bottom:110px;display:flex;justify-content:center;z-index:5;pointer-events:none}
   #manawrap{width:min(520px,86vw);height:14px;border-radius:8px;background:#0e1420cc;border:1px solid #2b3648;overflow:hidden}
   #mana{height:100%;width:50%;background:linear-gradient(90deg,#a24bff,#d78bff);transition:width .08s}
+  #deck{position:fixed;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:14px;background:#060a12ee;z-index:25;padding:16px}
+  #deck.on{display:flex}
+  #deck h2{margin:0;font-size:18px;color:#ffd34d}
+  #deck .lab{font-size:13px;color:#9fb0c8;margin-top:4px}
+  #deck .slotrow{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+  #deck .g{width:74px;height:96px;border-radius:12px;border:2px solid #3a4a63;background:linear-gradient(180deg,#1a2233,#0e1420);color:#e8eef8;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding-top:8px;gap:4px;cursor:pointer}
+  #deck .g.sel{border-color:#ffd34d;box-shadow:0 0 0 2px #ffd34d66}
+  #deck .g .ic{font-size:26px;line-height:1}
+  #deck .g .ic img{width:46px;height:46px;object-fit:contain}
+  #deck .g .nm{font-size:10px;font-weight:700}
+  #startBtn{font:inherit;font-size:17px;font-weight:800;padding:12px 26px;border-radius:14px;border:0;background:linear-gradient(#ffd34d,#e0a21a);color:#2a1c00;cursor:pointer}
   #choice{position:fixed;left:0;right:0;bottom:150px;display:none;justify-content:center;z-index:15}
   #choice.on{display:flex}
   #choice .box{background:#0e1420f2;border:1px solid #3a4a63;border-radius:16px;padding:12px 14px;display:flex;flex-direction:column;gap:10px;align-items:center;box-shadow:0 12px 30px #000a}
@@ -51,6 +62,7 @@
 <div id="hint">اسحب البطاقة أو اضغط الكارت ثم مكان في ساحة</div>
 <div id="manabar"><div id="manawrap"><div id="mana"></div></div></div>
 <div id="hand"></div>
+<div id="deck"><h2>جهّز حراس الأبراج</h2><div class="lab">البرج الشمال (يسار)</div><div class="slotrow" data-side="-1"></div><div class="lab">البرج اليمين</div><div class="slotrow" data-side="1"></div><button id="startBtn">ابدأ المعركة</button></div>
 <div id="choice"><div class="box"><h2>اختر مصير البرج</h2><div class="row"><button id="chRaze">تهديم وشعلة</button><button id="chOcc">احتلال بـ 3 قوات</button></div></div></div>
 <div id="msg"><h1></h1><button id="again">العب تاني</button></div>
 <div id="load">جاري التحميل...</div>
