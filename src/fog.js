@@ -80,11 +80,14 @@ export function createFog(scene, W, L) {
     update(sources) {
       ctx.globalCompositeOperation = 'source-over';
       ctx.clearRect(0, 0, CW, CH);
-      ctx.fillStyle = 'rgba(16,23,33,0.64)';
+      ctx.fillStyle = 'rgba(40,52,66,0.42)';
       ctx.fillRect(0, 0, CW, CH);
       ctx.drawImage(mot, 0, 0);
       // torch-lit and tower-lit ground reads warmer than open ground
       ctx.globalCompositeOperation = 'destination-out';
+      { const gz = ctx.createLinearGradient(0, py(-L * .1), 0, py(L * .2)); // the player's own half is always visible
+        gz.addColorStop(0, 'rgba(0,0,0,0)'); gz.addColorStop(1, 'rgba(0,0,0,1)');
+        ctx.fillStyle = gz; ctx.fillRect(0, py(-L * .1), CW, CH); }
       for (const s of sources) {
         const R = pr(s.r), X = px(s.x), Y = py(s.z);
         const g = ctx.createRadialGradient(X, Y, R * .25, X, Y, R);

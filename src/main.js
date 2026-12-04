@@ -586,7 +586,7 @@ function end(w) {
   sfx(w === 0 ? 'win' : 'lose', .5);
   const el = document.getElementById('msg');
   el.classList.add('on');
-  el.querySelector('h1').textContent = w === 0 ? '🏆 كسبت!' : w === 1 ? '💀 خسرت' : 'تعادل';
+  el.querySelector('h1').textContent = w === 0 ? 'كسبت!' : w === 1 ? 'خسرت' : 'تعادل';
 }
 
 // ---------- first-match coach: what mana is, what tapping a card does
@@ -625,7 +625,7 @@ function renderHand() {
   const fc = document.createElement('div');
   fc.className = 'card fc' + (flameArmed ? ' sel' : '') + (flameReady < 1 ? ' off' : '');
   fc.style.setProperty('--c', '#ff7a1f');
-  fc.innerHTML = `<div class="cost">${flameReady >= 1 ? 0 : Math.ceil(flameT)}</div><div class="ic">🔥</div><div class="nm">شعلة</div>`;
+  fc.innerHTML = `<div class="cost">${flameReady >= 1 ? 0 : Math.ceil(flameT)}</div><div class="ic"><span class="flm"></span></div><div class="nm">شعلة</div>`;
   fc.addEventListener('pointerdown', ev => { ev.preventDefault(); if (flameReady < 1) return; flameArmed = !flameArmed; selected = -1; renderHand(); });
   handEl.appendChild(fc);
 }
@@ -737,7 +737,7 @@ document.getElementById('startBtn').addEventListener('click', ev => { ev.prevent
 fitCamera();
 document.getElementById('again').addEventListener('click', () => location.reload());
 Promise.all([envReady, modelsReady]).finally(() => {
-  if (!Q.has('noportraits')) { try { makePortraits(Object.keys(CARDS)); renderHand(); } catch (e) { console.warn('portraits', e); } }
+  if (!Q.has('noportraits')) { try { makePortraits(Object.keys(CARDS)); renderHand(); buildDeckScreen(); } catch (e) { console.warn('portraits', e); } }
   document.getElementById('load').style.display = 'none';
   requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => { window.__ready = true; }, 300)));
 });
