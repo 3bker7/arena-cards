@@ -10,8 +10,8 @@ let seed = 20261204;
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 const rr = (a, b) => a + rnd() * (b - a);
 
-const SP = new URLSearchParams(location.search).get('spacing') === 'old' ? 1 : (+new URLSearchParams(location.search).get('spacing') || (innerWidth / innerHeight < .9 ? 3.4 : 1.34));
-export const XK = +(new URLSearchParams(location.search).get('xk') || (innerWidth / innerHeight < .9 ? .76 : 1));   // arena width scale (portrait narrower)
+const SP = new URLSearchParams(location.search).get('spacing') === 'old' ? 1 : (+new URLSearchParams(location.search).get('spacing') || (innerWidth / innerHeight < .9 ? 2.95 : 1.34));
+export const XK = +(new URLSearchParams(location.search).get('xk') || (innerWidth / innerHeight < .9 ? .88 : 1));   // arena width scale (portrait narrower)
 const ZK = SP / 2.1;   // scenery that was placed for the 2.1 field is spread along the longer one
 const AZ_ARENA = 20 * SP + .4;
 const TOWERS = [[-23, 15.5], [23, 15.5], [-23, -15.5], [23, -15.5], [0, 20], [0, -20]].map(([x, z]) => [x * XK, z * SP]);
