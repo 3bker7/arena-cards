@@ -89,7 +89,7 @@ export function makePortraits(types) {
       const isSpell = CARDS[t] && CARDS[t].kind === 'spell';
       const u = isSpell ? buildSpellArt(t) : buildUnit(t, 0); if (!u) continue;
       if (!isSpell) u.traverse(o => { if (o.isMesh && (o.geometry.type === 'RingGeometry' || o.geometry.type === 'CircleGeometry')) o.visible = false; });
-      if (!isSpell) u.traverse(o => { if (o.isMesh && o.material && o.material.emissive) { o.material = o.material.clone(); o.material.emissive = o.material.color.clone().multiplyScalar(.7); o.material.emissiveIntensity = 1; } });
+      if (!isSpell) u.traverse(o => { if (o.isMesh && o.material && o.material.emissive && !o.userData.dress) { o.material = o.material.clone(); o.material.emissive = o.material.color.clone().multiplyScalar(.7); o.material.emissiveIntensity = 1; } });
       // generic portrait framing: pose first, measure the real (skinned) bounds, then put a
       // three-quarter camera in front so the whole figure, head to feet, fits with a margin
       if (u.userData.mixer) u.userData.mixer.update(.02);
@@ -110,6 +110,95 @@ export function makePortraits(types) {
 }
 
 export const TEAM = [0x2f7cff, 0xff3b4a];
+
+
+// ---- caster dressing: robe, hood, wide sleeves and a staff or glowing hand, all parented to the soldier's bones,
+// so they follow the same idle and walk clips. Built in the pose the rig has at spawn, in unit-height metres.
+const DRESS = {
+  wizard: { robe: 0x3b2a78, trim: 0xe0b84a, staff: 2.3, orb: 0xff7cf5, hood: 'tall' },
+  frost:  { robe: 0x8cc7e8, trim: 0xf2fbff, staff: 1.9, orb: 0xbff0ff, hood: 'cowl', aura: 0x9fe4ff },
+  mender: { robe: 0xd8cfae, trim: 0x4fd88a, staff: 0, orb: 0x7dffb0, hood: 'soft', handGlow: true },
+};
+function dressCaster(model, root, type) {
+  const D = DRESS[type]; if (!D) return;
+  root.updateMatrixWorld(true);
+  const bones = {};
+  model.traverse(o => { if (o.isBone) bones[o.name.replace(/^mixamorig:?/, '')] = o; });
+  const wp = n => bones[n] ? bones[n].getWorldPosition(new THREE.Vector3()) : new THREE.Vector3();
+  const cloth = new THREE.MeshStandardMaterial({ color: D.robe, roughness: .9, metalness: 0, side: THREE.DoubleSide });
+  const trim = new THREE.MeshStandardMaterial({ color: D.trim, roughness: .5, metalness: .35, side: THREE.DoubleSide });
+  const glow = c => new THREE.MeshBasicMaterial({ color: c });
+  const attach = (bone, mesh, pos, quat) => {
+    const b = bones[bone]; if (!b) return;
+    b.updateMatrixWorld(true);
+    const wm = new THREE.Matrix4().compose(pos, quat || new THREE.Quaternion(), new THREE.Vector3(1, 1, 1));
+    const lm = new THREE.Matrix4().copy(b.matrixWorld).invert().multiply(wm);
+    lm.decompose(mesh.position, mesh.quaternion, mesh.scale);
+    mesh.castShadow = true; mesh.userData.dress = true; b.add(mesh);
+  };
+  const hips = wp('Hips'), neck = wp('Neck'), head = wp('Head'), LA = wp('LeftArm'), RA = wp('RightArm'), LH = wp('LeftHand'), RH = wp('RightHand');
+  // long skirt: flares from the waist to the ankles, hides the legs and the armour
+  const prof = []; for (let i = 0; i <= 8; i++) { const t = i / 8; prof.push(new THREE.Vector2(.20 + .30 * t + .03 * Math.sin(t * 6), (1 - t) * (hips.y + .12))); }
+  attach('Hips', new THREE.Mesh(new THREE.LatheGeometry(prof, 18), cloth), new THREE.Vector3(hips.x, .04, hips.z));
+  const hem = new THREE.Mesh(new THREE.TorusGeometry(.5, .03, 6, 20), trim); hem.rotation.x = Math.PI / 2;
+  attach('Hips', hem, new THREE.Vector3(hips.x, .09, hips.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0)));
+  // torso robe over the armour
+  const tl = neck.y - hips.y + .1;
+  attach('Spine1', new THREE.Mesh(new THREE.CylinderGeometry(.2, .27, tl, 14, 1, true), cloth), new THREE.Vector3(hips.x, hips.y + tl / 2 - .05, hips.z));
+  const sash = new THREE.Mesh(new THREE.TorusGeometry(.265, .035, 6, 16), trim);
+  attach('Spine', sash, new THREE.Vector3(hips.x, hips.y + .06, hips.z), new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0)));
+  // mantle over the shoulders
+  attach('Spine2', new THREE.Mesh(new THREE.ConeGeometry(.42, .3, 14, 1, true), cloth), new THREE.Vector3(neck.x, neck.y - .12, neck.z));
+  // hood: open at the front so the face shows, taller and pointed for the wizard
+  const hoodGeo = new THREE.SphereGeometry(.23, 16, 12, Math.PI / 2 + .55, Math.PI * 2 - 1.1);
+  const hood = new THREE.Mesh(hoodGeo, cloth); hood.scale.set(1, D.hood === 'cowl' ? 1.05 : 1.1, 1.05);
+  attach('Head', hood, new THREE.Vector3(head.x, head.y + .1, head.z - .02));
+  if (D.hood === 'tall') {
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(.2, .6, 12, 1, true), cloth);
+    attach('Head', tip, new THREE.Vector3(head.x, head.y + .52, head.z - .09), new THREE.Quaternion().setFromEuler(new THREE.Euler(-.35, 0, 0)));
+  }
+  if (D.hood === 'cowl') {
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(.215, .025, 6, 16, Math.PI * 1.45), trim);
+    attach('Head', rim, new THREE.Vector3(head.x, head.y + .1, head.z + .04), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.PI * .78)));
+  }
+  // wide sleeves that break the human outline
+  const sleeve = (A, H, bone) => {
+    const d = A.clone().sub(H), len = d.length() * 1.05;
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(.1, .27, len, 12, 1, true), cloth);
+    attach(bone, m, A.clone().add(H).multiplyScalar(.5), new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()));
+    const cuff = new THREE.Mesh(new THREE.TorusGeometry(.27, .025, 6, 14), trim);
+    attach(bone, cuff, H.clone().add(new THREE.Vector3(0, .02, 0)), new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), d.clone().normalize()));
+  };
+  sleeve(LA, LH, 'LeftArm'); sleeve(RA, RH, 'RightArm');
+  // staff in the right hand, orb on top
+  if (D.staff) {
+    const sx = RH.x, sz = RH.z, base = RH.y - .55;
+    attach('RightHand', new THREE.Mesh(new THREE.CylinderGeometry(.035, .045, D.staff, 8), new THREE.MeshStandardMaterial({ color: 0x4a3322, roughness: .8 })), new THREE.Vector3(sx, base + D.staff / 2, sz));
+    attach('RightHand', new THREE.Mesh(new THREE.SphereGeometry(.12, 12, 10), glow(D.orb)), new THREE.Vector3(sx, base + D.staff + .08, sz));
+    const halo = new THREE.Mesh(new THREE.SphereGeometry(.22, 12, 10), new THREE.MeshBasicMaterial({ color: D.orb, transparent: true, opacity: .28, depthWrite: false, blending: THREE.AdditiveBlending }));
+    attach('RightHand', halo, new THREE.Vector3(sx, base + D.staff + .08, sz));
+    if (type === 'wizard') {
+      const crown = new THREE.Mesh(new THREE.TorusGeometry(.09, .018, 6, 12), trim);
+      attach('RightHand', crown, new THREE.Vector3(sx, base + D.staff - .06, sz), new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0)));
+    }
+  }
+  // healer: a glowing hand with a halo
+  if (D.handGlow) {
+    attach('LeftHand', new THREE.Mesh(new THREE.SphereGeometry(.11, 12, 10), glow(D.orb)), LH.clone().add(new THREE.Vector3(0, -.05, .1)));
+    attach('LeftHand', new THREE.Mesh(new THREE.SphereGeometry(.24, 12, 10), new THREE.MeshBasicMaterial({ color: D.orb, transparent: true, opacity: .3, depthWrite: false, blending: THREE.AdditiveBlending })), LH.clone().add(new THREE.Vector3(0, -.05, .1)));
+    const cross = new THREE.Mesh(new THREE.BoxGeometry(.18, .05, .02), trim); const cross2 = new THREE.Mesh(new THREE.BoxGeometry(.05, .18, .02), trim);
+    attach('Spine2', cross, new THREE.Vector3(neck.x, neck.y - .22, neck.z + .26)); attach('Spine2', cross2, new THREE.Vector3(neck.x, neck.y - .22, neck.z + .26));
+  }
+  // frost: shards orbiting the chest and a cold ring on the ground
+  if (D.aura) {
+    for (let i = 0; i < 5; i++) {
+      const a = i / 5 * Math.PI * 2, sh = new THREE.Mesh(new THREE.OctahedronGeometry(.07 + (i % 2) * .03), new THREE.MeshBasicMaterial({ color: 0xd8f6ff }));
+      attach('Spine1', sh, new THREE.Vector3(hips.x + Math.cos(a) * .5, hips.y + .25 + (i % 3) * .12, hips.z + Math.sin(a) * .5));
+    }
+    const ring = new THREE.Mesh(new THREE.RingGeometry(.55, .75, 28), new THREE.MeshBasicMaterial({ color: D.aura, transparent: true, opacity: .5, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = .07; root.add(ring);
+  }
+}
 
 export function buildUnit(type, team) {
   const C = CARDS[type], s = C.scale || 1;
@@ -177,6 +266,8 @@ export function buildUnit(type, team) {
   const casterSrc = CASTERS_ON && CASTER[type] && MODELS[CASTER[type]];
   let src = type === 'thunderbird' ? MODELS.Parrot : (SOLDIER.includes(type) ? MODELS.Soldier : null);
   if (casterSrc) { src = casterSrc; body.traverse(o => { if (o.isMesh) o.visible = false; }); }
+  const dressed = !casterSrc && DRESS[type] && src;
+  if (dressed) body.traverse(o => { if (o.isMesh) o.visible = false; });   // the old hat, orb and staff kit is replaced by the dressing
   if (src) {
     body.traverse(o => { if (o.isMesh && o.userData.proc) o.visible = false; });
     const model = SkeletonUtils.clone(src.scene);
@@ -204,6 +295,7 @@ export function buildUnit(type, team) {
     if (acts.Walk) { acts.Walk.play(); acts.Walk.weight = 0; }
     if (acts.parrot_A_) { acts.parrot_A_.play(); acts.parrot_A_.timeScale = 1.6; }
     mixer.update(.01);   // pose immediately, never show the T-pose
+    if (dressed) { g.updateMatrixWorld(true); dressCaster(model, g, type); }
     g.userData.mixer = mixer; g.userData.acts = acts; gm = 1;
   }
 
