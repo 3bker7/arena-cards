@@ -46,23 +46,27 @@ const dmgLayer = document.createElement('div');
 dmgLayer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:60;overflow:hidden';
 document.body.appendChild(dmgLayer);
 const DMG = [];
+// damage numbers are off by default: the fight and the strike are the point, the numbers are a
+// diagnostic. the toggle in the top bar turns them on, and the setting survives a reload.
+let showDmg = false;
+try { showDmg = localStorage.getItem('arena.dmg') === '1'; } catch (e) { /* private mode */ }
 function dmgNumber(x, y, z, amt) {
-  if (!started) return;   // no damage numbers floating over the opening screen
+  if (!started || !showDmg) return;
   if (DMG.length > 36) { const o = DMG.shift(); if (o.el.parentNode) o.el.parentNode.removeChild(o.el); }
   const el = document.createElement('div');
   el.textContent = String(Math.round(amt));
-  el.style.cssText = 'position:absolute;font:800 16px/1 system-ui,-apple-system,sans-serif;color:#fff0c4;text-shadow:0 2px 4px #000c,0 0 10px #ff8a2b;transform:translate(-50%,-50%)';
+  el.style.cssText = 'position:absolute;font:700 12px/1 system-ui,-apple-system,sans-serif;color:#fff3d0;text-shadow:0 1px 2px #000b;transform:translate(-50%,-50%)';
   dmgLayer.appendChild(el);
-  DMG.push({ x, y, z, t: .8, el });
+  DMG.push({ x, y, z, t: .45, el });
 }
 function updateDmg(dt) {
   for (let i = DMG.length - 1; i >= 0; i--) {
     const d = DMG[i]; d.t -= dt;
     if (d.t <= 0) { if (d.el.parentNode) d.el.parentNode.removeChild(d.el); DMG.splice(i, 1); continue; }
-    const p = new THREE.Vector3(d.x, d.y + (.8 - d.t) * 2.2, d.z).project(camera);
+    const p = new THREE.Vector3(d.x, d.y + (.45 - d.t) * 3.0, d.z).project(camera);
     d.el.style.left = ((p.x + 1) / 2 * innerWidth).toFixed(1) + 'px';
     d.el.style.top = ((1 - p.y) / 2 * innerHeight).toFixed(1) + 'px';
-    d.el.style.opacity = String(Math.min(1, d.t * 2.4));
+    d.el.style.opacity = String(Math.min(.9, d.t * 3.2));
   }
 }
 let camShake = 0;
@@ -1256,6 +1260,13 @@ function qualityTick(dt0) {
 }
 envReady.then(() => { setTreeDensity(QL[qLevel].tree); setSceneryDensity(QL[qLevel].cover); setPropBudget(QL[qLevel].budget || 1e9); });
 if (QLOCK >= 0) applyQuality(QLOCK);
+(() => {
+  const b = document.getElementById('dmgToggle');
+  if (!b) return;
+  const paint = () => { b.classList.toggle('on', showDmg); b.textContent = showDmg ? 'أرقام ✓' : 'أرقام'; };
+  paint();
+  b.addEventListener('click', e => { e.stopPropagation(); showDmg = !showDmg; try { localStorage.setItem('arena.dmg', showDmg ? '1' : '0'); } catch (err) {} paint(); });
+})();
 window.__quality = { level: () => qLevel, label: () => QL[qLevel].label, set: applyQuality, sim: f => { for (let i = 0; i < 6; i++) qualityJudge(f); }, fps: () => lastFps, bad: () => [...qBad] };
 
 // ---------- loop
@@ -1346,6 +1357,7 @@ window.__dbg = {
   spawn(t, tm, x, z) { const u = spawnUnit(t, tm, x, z, 0); u.spawn = .001; return u; },
   damage(e, a) { damage(e, a, null); },
   proj(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; },
+  fogLayers() { return fog.layers ? fog.layers() : null; },
   unitPx() { return ents.filter(e => !e.tower && e.obj).map(e => { const b = new THREE.Box3().setFromObject(e.obj); const p = projectBox(b); return { type: e.type, px: Math.round(p.maxy - p.miny), w: Math.round(p.maxx - p.minx) }; }); }
 };
 addEventListener('resize', () => {

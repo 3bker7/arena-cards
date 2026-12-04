@@ -192,6 +192,7 @@ const KIT = {
 // ---- authored knight: layered plate, mail, cloth and a modelled face, on the shared rig.
 // built as real geometry per bone, then merged per (bone, material) so a fully dressed knight
 // costs a handful of draw calls instead of forty.
+const RIM_MAT = new THREE.MeshBasicMaterial({ color: 0x0a0e16, side: THREE.BackSide });
 function dressKnight(model) {
   model.updateMatrixWorld(true);
   const bones = {};
@@ -201,10 +202,10 @@ function dressKnight(model) {
   const W = n => bones[n] ? bones[n].getWorldPosition(new THREE.Vector3()) : null;
   const head = W('Head'), S2 = W('Spine2'), spine = W('Spine'), hips = W('Hips');
   const RH = W('RightHand'), LH = W('LeftHand');
-  const steel = new THREE.MeshStandardMaterial({ color: 0xc9d3e2, metalness: .82, roughness: .34, map: DET.plate });
-  const steelDark = new THREE.MeshStandardMaterial({ color: 0x8d97a8, metalness: .78, roughness: .46, map: DET.plate });
-  const mail = new THREE.MeshStandardMaterial({ color: 0x6b6f78, metalness: .7, roughness: .62, map: DET.scale });
-  const cloth = new THREE.MeshStandardMaterial({ color: 0x8d2b32, roughness: .95, map: DET.cloth, side: THREE.DoubleSide });
+  const steel = new THREE.MeshStandardMaterial({ color: 0xe6edf8, metalness: .55, roughness: .28, map: DET.plate });
+  const steelDark = new THREE.MeshStandardMaterial({ color: 0x5b6478, metalness: .62, roughness: .5, map: DET.plate });
+  const mail = new THREE.MeshStandardMaterial({ color: 0x3d434f, metalness: .55, roughness: .7, map: DET.scale });
+  const cloth = new THREE.MeshStandardMaterial({ color: 0xb2353c, roughness: .9, map: DET.cloth, side: THREE.DoubleSide });
   const leather = new THREE.MeshStandardMaterial({ color: 0x4a3527, roughness: .88, map: DET.leather });
   const skin = new THREE.MeshStandardMaterial({ color: 0xc99a74, roughness: .72, map: DET.skin });
   const faceMat = new THREE.MeshStandardMaterial({ map: FACE_TEX, roughness: .74, metalness: 0 });
@@ -301,6 +302,9 @@ function dressKnight(model) {
     if (!merged) continue;
     const mesh = new THREE.Mesh(merged, mat);
     mesh.castShadow = true; mesh.userData.dress = true;
+    const rim = new THREE.Mesh(merged, RIM_MAT);
+    rim.scale.multiplyScalar(1.035); rim.userData.dress = true;
+    mesh.add(rim);
     bones[bone].add(mesh);
   }
 }
