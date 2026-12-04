@@ -328,5 +328,25 @@ export function buildTower(team, king, variant) {
     }
   }
   g.userData.flag = flag; g.userData.h = h; g.userData.figs = figs;
+
+  // bake the static detail meshes into one mesh per distinct material: fewer draw calls per tower
+  const keep = new Set([flag, pennant, door, stoneMesh, ...figs]);
+  const groups = new Map();
+  for (const o of [...g.children]) {
+    if (!o.isMesh || keep.has(o) || o.material.type !== 'MeshStandardMaterial' || o.material.transparent) continue;
+    o.updateMatrix();
+    const geo = o.geometry.clone();
+    for (const n of Object.keys(geo.attributes)) if (!['position', 'normal', 'uv'].includes(n)) geo.deleteAttribute(n);
+    geo.applyMatrix4(o.matrix);
+    const ng = geo.index ? geo.toNonIndexed() : geo;
+    const key = [o.material.color.getHex(), o.material.roughness, o.material.metalness, o.material.emissive.getHex(), o.material.side].join('|');
+    if (!groups.has(key)) groups.set(key, { mat: o.material, list: [], recv: false });
+    const grp = groups.get(key); grp.list.push(ng); grp.recv = grp.recv || o.receiveShadow;
+    g.remove(o);
+  }
+  for (const { mat, list, recv } of groups.values()) {
+    const merged = mergeGeometries(list, false); if (!merged) continue;
+    const m = new THREE.Mesh(merged, mat); m.castShadow = true; m.receiveShadow = true; g.add(m);
+  }
   return g;
 }

@@ -5,7 +5,7 @@ import { loadEnv, waterAt, dryPoint, riverC, CROSSINGS, FORESTS } from './env.js
 import { createFog, BRUSH } from './fog.js';
 
 const Q = new URLSearchParams(location.search);
-const SPACING = Q.get('spacing') === 'old' ? 1 : (+Q.get('spacing') || 1.34);   // 1.34 widens the field for longer wars
+const SPACING = Q.get('spacing') === 'old' ? 1 : (+Q.get('spacing') || (innerWidth / innerHeight < .9 ? 2.1 : 1.34));   // 1.34 widens the field for longer wars
 const W = 26, L = 20 * SPACING, ZONE = 2.5, DUR = 180;
 const CAPX = 23, CAPZ = 13 * SPACING;   // deployable rectangle, scaled with the field
 const NOAI = Q.has('noai');
