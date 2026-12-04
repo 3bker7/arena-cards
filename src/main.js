@@ -6,8 +6,8 @@ import { createFog, BRUSH } from './fog.js';
 
 const Q = new URLSearchParams(location.search);
 const SPACING = Q.get('spacing') === 'old' ? 1 : 1.34;   // 1.34 widens the field for longer wars
-const W = 23, L = 18 * SPACING, ZONE = 2.5, DUR = 180;
-const CAPX = 18, CAPZ = 11 * SPACING;   // deployable rectangle, scaled with the field
+const W = 26, L = 20 * SPACING, ZONE = 2.5, DUR = 180;
+const CAPX = 23, CAPZ = 13 * SPACING;   // deployable rectangle, scaled with the field
 const NOAI = Q.has('noai');
 
 // ---------- renderer / scene
@@ -59,7 +59,7 @@ function fitCamera() {
   if (Q.get('cam')) { const [cy, cz, lz] = Q.get('cam').split(',').map(Number); camera.position.set(0, cy, cz); camera.lookAt(0, 0, lz); return; }
   const sr = safeRect();
   const boxes = towerWorldBoxes();
-  const zmax = +(Q.get('zmax') || 12.5 * SPACING);
+  const zmax = +(Q.get('zmax') || 15.5 * SPACING);
   const groundPts = [[-20, -18.5], [20, -18.5], [-20, zmax], [20, zmax]].map(([x, z]) => new THREE.Vector3(x, 0, z));
   const place = d => { camera.position.copy(CAM_TARGET).addScaledVector(CAM_DIR, d); camera.lookAt(CAM_TARGET); camera.updateMatrixWorld(); camera.updateProjectionMatrix(); };
   const fits = d => {
@@ -138,15 +138,15 @@ let pendingTower = null, pendingTimer = 0;
 let mana = [10, 10], crowns = [0, 0], time = 0, over = false, winner = -1;
 
 function towerAt(team, king, side = 1) {
-  const x0 = king ? 0 : side * 18;
-  const z0 = (team === 0 ? 1 : -1) * (king ? 16 : 12.5) * SPACING;
+  const x0 = king ? 0 : side * 23;
+  const z0 = (team === 0 ? 1 : -1) * (king ? 20 : 15.5) * SPACING;
   const variant = king ? null : ((team === 0 ? side > 0 : side < 0) ? 'archer' : 'mage');
   const e = {
     tower: true, king, side, team, x: x0, z: z0,
     hp: king ? 3600 : 2200, maxhp: king ? 3600 : 2200, r: king ? 4.2 : 3.0, cd: 0, dead: false,
     owner: team, startTeam: team, state: 'intact',
     gateMax: king ? 0 : 650, gateHp: king ? 0 : 650, gateBroken: !!king,
-    defAlive: king ? 0 : 3, defHp: king ? 0 : 240, defMax: 240, defCd: 0, defDmg: 42, defRange: 6.8,
+    defAlive: king ? 0 : 3, defHp: king ? 0 : 240, defMax: 240, defCd: 0, defDmg: 44, defRange: 8.0,
     obj: buildTower(team, king, variant)
   };
   e.obj.position.set(e.x, 0, e.z); scene.add(e.obj); ents.push(e); return e;
@@ -489,7 +489,7 @@ function step(dt) {
       }
       e.cd -= dt;
       if (e.cd <= 0) {
-        const t = nearestFoe(e, 9.0, false);
+        const t = nearestFoe(e, 10.5, false);
         if (t) { e.cd = 1.0; damage(t, 60, e); FX.burst(t.x, 1.2, t.z, 0xffe0a0, 5, 3, .3, .7); }
       }
       continue;

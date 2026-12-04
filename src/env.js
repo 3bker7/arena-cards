@@ -9,7 +9,7 @@ const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 const rr = (a, b) => a + rnd() * (b - a);
 
 const SP = new URLSearchParams(location.search).get('spacing') === 'old' ? 1 : 1.34;
-const TOWERS = [[-18, 12.5], [18, 12.5], [-18, -12.5], [18, -12.5], [0, 16], [0, -16]].map(([x, z]) => [x, z * SP]);
+const TOWERS = [[-23, 15.5], [23, 15.5], [-23, -15.5], [23, -15.5], [0, 20], [0, -20]].map(([x, z]) => [x, z * SP]);
 
 function clearOf(x, z) {
   if (Math.abs(x) < 6 && Math.abs(z) < 14.5) return false;            // central corridor
@@ -96,6 +96,23 @@ export async function loadEnv(scene, renderer) {
       const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * br * .92;
       add(rnd() < .55 ? 'shrub_01' : 'fern_02', bx + Math.cos(a) * r, bz + Math.sin(a) * r, rr(1.05, 1.9), rnd() * 6.283, false);
     }
+  }
+
+  // arena boundary: a low ruined curb so the map edge is visible and the towers sit on it
+  const curbMat = new THREE.MeshStandardMaterial({ color: 0x8d867a, roughness: 1 });
+  const AX = 26.5, AZ = 27.2;
+  const seg = (w, d, x, z) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, .55, d), curbMat);
+    m.position.set(x, .22, z); m.receiveShadow = true; m.castShadow = true; scene.add(m);
+  };
+  for (let i = -6; i <= 6; i++) {
+    const x = i * (AX / 6.6), z = i * (AZ / 6.6);
+    seg(8.2, 1.0, x, -AZ); seg(8.2, 1.0, x, AZ);
+    seg(1.0, 8.2, -AX, z); seg(1.0, 8.2, AX, z);
+  }
+  for (const [px, pz] of [[-AX, -AZ], [AX, -AZ], [-AX, AZ], [AX, AZ], [0, -AZ], [0, AZ], [-AX, 0], [AX, 0]]) {
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(.55, .7, 1.5, 6), curbMat);
+    p.position.set(px, .75, pz); p.castShadow = true; scene.add(p);
   }
 
   // lake in the corner, matching the design record
