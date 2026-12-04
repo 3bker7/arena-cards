@@ -318,7 +318,7 @@ export function buildTower(team, king, variant) {
       const f = defender(variant);
       f.position.set(Math.sin(a) * r * .52, h + .5, Math.cos(a) * r * .52);
       f.rotation.y = a + Math.PI;
-      f.scale.setScalar(1.15);
+      f.scale.setScalar(1.15); f.visible = false;
       g.add(f); figs.push(f);
     }
   }

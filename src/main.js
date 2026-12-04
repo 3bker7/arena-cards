@@ -151,10 +151,35 @@ function towerAt(team, king, side = 1) {
     hp: king ? 3600 : 2200, maxhp: king ? 3600 : 2200, r: king ? 4.2 : 3.0, cd: 0, dead: false,
     owner: team, startTeam: team, state: 'intact',
     gateMax: king ? 0 : 650, gateHp: king ? 0 : 650, gateBroken: !!king,
-    defAlive: king ? 0 : 3, defHp: king ? 0 : 240, defMax: 240, defCd: 0, defDmg: 44, defRange: 8.0,
+    garrison: [], defCd: 0,
     obj: buildTower(team, king, variant)
   };
-  e.obj.position.set(e.x, 0, e.z); scene.add(e.obj); ents.push(e); return e;
+  e.obj.position.set(e.x, 0, e.z); scene.add(e.obj); ents.push(e);
+  if (!king) fillSlot(e, 'guard');
+  return e;
+}
+
+// a tower holds up to three occupants: slot one is the guard picked with the deck,
+// slots two and three are filled from the hand during play with any unit
+function fillSlot(t, kind) {
+  if (!t || t.king || t.garrison.length >= 3) return false;
+  const idx = t.garrison.length;
+  const C = CARDS[kind];
+  const g = { kind, hp: C ? Math.round(C.hp * .55) : 240, maxhp: C ? Math.round(C.hp * .55) : 240,
+    dmg: C ? Math.round(C.dmg * .6) : 44, range: C ? Math.max(6, C.range) : 8, fig: idx };
+  t.garrison.push(g);
+  const figs = (t.obj.userData.figs || []);
+  if (figs[idx]) { figs[idx].visible = true; figs[idx].scale.setScalar(C && C.scale ? 1.15 * C.scale : 1.15); }
+  return true;
+}
+function garrisonDamage(t, amt) {
+  let left = amt;
+  while (left > 0 && t.garrison.length) {
+    const g = t.garrison[0];
+    if (left >= g.hp) { left -= g.hp; t.garrison.shift(); killDefender(t); }
+    else { g.hp -= left; left = 0; }
+  }
+  if (!t.garrison.length) towerCleared(t);
 }
 for (const t of [0, 1]) { towerAt(t, false, -1); towerAt(t, false, 1); towerAt(t, true); }
 
@@ -178,7 +203,7 @@ function breakGate(e) {
 }
 function killDefender(e) {
   const figs = e.obj && e.obj.userData.figs;
-  if (figs && figs.length) figs.pop().visible = false;
+  if (figs && figs.length) { const last = figs.filter(f => f.visible).pop(); if (last) last.visible = false; }
   FX.burst(e.x, 3.4, e.z, 0xffd0a0, 10, 4, .5, .9);
 }
 
@@ -192,14 +217,9 @@ function damage(e, amt, src) {
     if (e.gateHp <= 0) { e.gateHp = 0; e.gateBroken = true; breakGate(e); }
     return;
   }
-  if (e.tower && !e.king && e.defAlive > 0) {
-    let left = amt;
-    while (left > 0 && e.defAlive > 0) {
-      if (left >= e.defHp) { left -= e.defHp; e.defAlive--; e.defHp = e.defMax; killDefender(e); }
-      else { e.defHp -= left; left = 0; }
-    }
+  if (e.tower && !e.king && e.garrison.length) {
+    garrisonDamage(e, amt);
     FX.burst(e.x, 3.2, e.z, 0xffd0a0, 4, 3, .3, .6);
-    if (e.defAlive <= 0) towerCleared(e);
     return;
   }
   e.hp -= amt;
@@ -248,11 +268,12 @@ function razeTower(t) {
 }
 function occupyTower(t, attacker) {
   t.state = 'occupied'; t.owner = attacker; t.team = attacker;
-  t.defAlive = 3; t.defHp = t.defMax; t.gateHp = 500; t.gateBroken = true;
+  t.garrison = []; t.gateHp = 500; t.gateBroken = true;
+  fillSlot(t, 'guard'); fillSlot(t, 'guard'); fillSlot(t, 'guard');
   const col = new THREE.Color(TEAM[attacker]);
   if (t.obj.userData.gate) t.obj.userData.gate.visible = false;
   const figs = t.obj.userData.figs || [];
-  figs.forEach(f => { f.visible = true; f.traverse(o => { if (o.isMesh && o.material && o.material.color) { o.material = o.material.clone(); if (o.geometry.type !== 'SphereGeometry' || o.material.type === 'MeshBasicMaterial') {} } }); });
+  figs.forEach(f => { f.traverse(o => { if (o.isMesh && o.material && o.material.color) { o.material = o.material.clone(); if (o.geometry.type !== 'SphereGeometry' || o.material.type === 'MeshBasicMaterial') {} } }); });
   figs.forEach(f => f.traverse(o => { if (o.isMesh && o.material && o.material.emissive) { o.material.emissive = col.clone().multiplyScalar(.25); } }));
   const fl = t.obj.userData.flag;
   if (fl) fl.material.color.set(col);
@@ -485,11 +506,14 @@ function step(dt) {
     if (e.dead) continue;
     if (e.tower) {
       e.team = e.owner;
-      if (e.defAlive > 0) {
+      if (e.garrison.length) {
         e.defCd -= dt;
         if (e.defCd <= 0) {
-          const t = nearestFoe(e, e.defRange, false);
-          if (t) { e.defCd = 1.1; damage(t, e.defDmg, e); FX.burst(t.x, 1.0, t.z, 0x9ec8ff, 4, 3, .3, .6); }
+          e.defCd = 1.1;
+          for (const g of e.garrison) {
+            const t = nearestFoe(e, g.range, false);
+            if (t) { damage(t, g.dmg, e); FX.burst(t.x, 1.0, t.z, 0x9ec8ff, 4, 3, .3, .6); break; }
+          }
         }
       }
       e.cd -= dt;
@@ -602,7 +626,7 @@ Promise.all([envReady, modelsReady]).finally(() => {
 
 window.__game = { ents, mana, state: () => ({ over, crowns, t: time, winner }) };
 window.__dbg = {
-  play, aiStep, fitCheck, resolveChoice,
+  play, aiStep, fitCheck, resolveChoice, fillSlot,
   get pendingTower() { return pendingTower; },
   get ents() { return ents; }, get mana() { return mana; }, get hand() { return hand; }, get time() { return time; }, get over() { return over; },
   get flames() { return FLAMES; }, get flameReady() { return flameReady; }, placeFlame(x, z) { placeFlame(x, z); flameReady = 0; flameT = FLAME_CHARGE; },
