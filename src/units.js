@@ -41,6 +41,35 @@ export const CARDS = {
 };
 export const DECK = Object.keys(CARDS);
 
+// card art for the two spells: a real 3D object each, lit like the unit portraits
+function buildSpellArt(type) {
+  const g = new THREE.Group();
+  const B = (c, o = {}) => new THREE.MeshBasicMaterial({ color: c, ...o });
+  if (type === 'fireball') {
+    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(.62, 2), B(0xffd45a)); g.add(core);
+    const mid = new THREE.Mesh(new THREE.IcosahedronGeometry(.86, 1), B(0xff8a1f, { transparent: true, opacity: .85 })); g.add(mid);
+    const shell = new THREE.Mesh(new THREE.IcosahedronGeometry(1.08, 1), B(0xe0431a, { transparent: true, opacity: .55, wireframe: false })); g.add(shell);
+    // flame tail streaming back up and to the right
+    for (let i = 0; i < 9; i++) {
+      const a = i / 9 * Math.PI * 2, len = 1.3 + (i % 3) * .55;
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(.3 - (i % 3) * .04, len, 7), B(i % 2 ? 0xff7a1a : 0xffb02e, { transparent: true, opacity: .9 }));
+      cone.position.set(Math.cos(a) * .55 + .9, Math.sin(a) * .55 + .9, 0);
+      cone.lookAt(cone.position.clone().add(new THREE.Vector3(1.6, 1.6, 0))); cone.rotateX(Math.PI / 2);
+      g.add(cone);
+    }
+    const t = new THREE.Mesh(new THREE.SphereGeometry(.18, 8, 8), B(0xfff3c0)); t.position.set(-.25, .2, .55); g.add(t);
+  } else if (type === 'zap') {
+    const pts = [[.15, 1.6], [-.35, .55], [.1, .5], [-.5, -.55], [-.05, -.45], [-.35, -1.6], [.55, -.2], [.1, -.25], [.5, .75], [.05, .72]];
+    const shape = new THREE.Shape(); pts.forEach(([x, y], i) => i ? shape.lineTo(x, y) : shape.moveTo(x, y)); shape.closePath();
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: .28, bevelEnabled: true, bevelSize: .06, bevelThickness: .06, bevelSegments: 2 }); geo.translate(0, 0, -.14);
+    g.add(new THREE.Mesh(geo, B(0xffe14a)));
+    const glow = new THREE.Mesh(geo.clone(), B(0x6fd0ff, { transparent: true, opacity: .45 })); glow.scale.set(1.22, 1.12, 1.6); g.add(glow);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.35, .045, 8, 40), B(0xbfeaff, { transparent: true, opacity: .8 })); g.add(ring);
+    for (let i = 0; i < 7; i++) { const a = i * .9 + .3; const s = new THREE.Mesh(new THREE.OctahedronGeometry(.07 + (i % 3) * .03), B(0xfff6b0)); s.position.set(Math.cos(a) * 1.25, Math.sin(a) * 1.25, .1); g.add(s); }
+  }
+  return g;
+}
+
 export const PORTRAITS = {};
 export function makePortraits(types) {
   let r;
@@ -53,10 +82,11 @@ export function makePortraits(types) {
   const cam = new THREE.PerspectiveCamera(30, 1, .1, 60);
   for (const t of types) {
     try {
-      const u = buildUnit(t, 0); if (!u) continue;
-      u.traverse(o => { if (o.isMesh && (o.geometry.type === 'RingGeometry' || o.geometry.type === 'CircleGeometry')) o.visible = false; });
-      u.traverse(o => { if (o.isMesh && o.material && o.material.emissive) { o.material = o.material.clone(); o.material.emissive = o.material.color.clone().multiplyScalar(.7); o.material.emissiveIntensity = 1; } });
-      u.rotation.y = -.45;
+      const isSpell = CARDS[t] && CARDS[t].kind === 'spell';
+      const u = isSpell ? buildSpellArt(t) : buildUnit(t, 0); if (!u) continue;
+      if (!isSpell) u.traverse(o => { if (o.isMesh && (o.geometry.type === 'RingGeometry' || o.geometry.type === 'CircleGeometry')) o.visible = false; });
+      if (!isSpell) u.traverse(o => { if (o.isMesh && o.material && o.material.emissive) { o.material = o.material.clone(); o.material.emissive = o.material.color.clone().multiplyScalar(.7); o.material.emissiveIntensity = 1; } });
+      u.rotation.y = isSpell ? 0 : -.45;
       const bb = new THREE.Box3().setFromObject(u), c = bb.getCenter(new THREE.Vector3()), sz = bb.getSize(new THREE.Vector3());
       const k = 2.75 / Math.max(sz.x, sz.y, sz.z);
       const holder = new THREE.Group(); holder.add(u); u.position.sub(c); holder.scale.setScalar(k); sc.add(holder);

@@ -695,7 +695,7 @@ document.getElementById('startBtn').addEventListener('click', ev => { ev.prevent
 fitCamera();
 document.getElementById('again').addEventListener('click', () => location.reload());
 Promise.all([envReady, modelsReady]).finally(() => {
-  if (!Q.has('noportraits')) { try { makePortraits(Object.keys(CARDS).filter(k => CARDS[k].kind === 'unit')); renderHand(); } catch (e) { console.warn('portraits', e); } }
+  if (!Q.has('noportraits')) { try { makePortraits(Object.keys(CARDS)); renderHand(); } catch (e) { console.warn('portraits', e); } }
   document.getElementById('load').style.display = 'none';
   requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => { window.__ready = true; }, 300)));
 });
