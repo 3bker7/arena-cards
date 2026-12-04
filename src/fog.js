@@ -24,7 +24,7 @@ export function createFog(scene, W, L) {
     t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter;
     t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.anisotropy = 4; return t;
   })();
-  const PN = 180;
+  const PN = 230;
   const quad = new THREE.PlaneGeometry(1, 1);
   const pSeeds = new Float32Array(PN * 4), pTiles = new Float32Array(PN), pAlphas = new Float32Array(PN);
   quad.setAttribute('aSeed', new THREE.InstancedBufferAttribute(pSeeds, 4));
@@ -50,8 +50,8 @@ export function createFog(scene, W, L) {
       uniform sampler2D tAtlas;
       varying vec2 vUv; varying float vTile; varying float vAlpha;
       void main(){
-        vec2 cell = vec2(mod(vTile, 2.0), floor(vTile / 2.0));
-        float d = texture2D(tAtlas, (cell + vUv) * 0.5).r;
+        vec2 cell = vec2(mod(vTile, 3.0), floor(vTile / 3.0));
+        float d = texture2D(tAtlas, (cell + vUv) / 3.0).r;
         float a = pow(d, 0.85) * vAlpha;
         if (a < 0.01) discard;
         vec3 shade = vec3(0.255, 0.275, 0.315);
@@ -65,14 +65,27 @@ export function createFog(scene, W, L) {
     const m4 = new THREE.Matrix4(), v3 = new THREE.Vector3(), s3 = new THREE.Vector3();
     const q0 = new THREE.Quaternion();
     for (let i = 0; i < PN; i++) {
-      const z = 9.0 - Math.pow(Math.random(), 0.50) * 47;
-      const x = (Math.random() - 0.5) * (56 + Math.max(0, -z) * 0.5);
+      // the leading edge is not a line: each billboard is pulled toward or away from the
+      // camera by a wave along x, so the boundary between clear and smoke undulates
+      const u = Math.random();
+      const x = (Math.random() - 0.5) * 66;
+      // both halves carry the same treatment, but not as a reflection: the two sides get
+      // different edge waves, different phases and different gap placement
+      const side = i % 2;                       // 0 = the far half, 1 = the near half
+      const edge = side
+        ? 24.0 + 6.0 * Math.sin(x * 0.28 + 1.3) + 3.2 * Math.sin(x * 0.62 - 0.7) + 1.6 * Math.sin(x * 1.35)
+        : 22.5 + 5.2 * Math.sin(x * 0.31 - 2.4) + 3.6 * Math.sin(x * 0.55 + 1.9) + 1.4 * Math.sin(x * 1.21 + 0.5);
+      const z = side ? -(edge - Math.pow(u, 0.50) * 54) : (edge - Math.pow(u, 0.50) * 54);
       const y = 0.8 + Math.random() * 5.5;
-      const sc = 5.5 + Math.random() * 8 + Math.max(0, -z) * 0.13;
+      const sc = 6 + Math.random() * 8.5 + Math.max(0, -z) * 0.14;
       m4.compose(v3.set(x, y, z), q0, s3.set(sc, sc, sc));
-      puffs.push({ x, z, y, base: 0.42 + Math.random() * 0.36, m: m4.clone() });
+      // deliberate windows: the bank thins in columns so crowns break through and the far
+      // treeline reads as forest receding into smoke instead of a wall, and it thins upward
+      const win = 0.5 + 0.5 * Math.sin(x * 0.19 + (side ? 2.1 : 0.4)) * Math.sin(z * 0.115 - (side ? 0.9 : 2.6));
+      const heightFade = 1 - 0.38 * Math.min(1, y / 6.0);
+      puffs.push({ x, z, y, side, base: (0.52 + Math.random() * 0.36) * (0.50 + 0.85 * win) * heightFade, m: m4.clone() });
       pSeeds[i * 4] = Math.random(); pSeeds[i * 4 + 1] = Math.random(); pSeeds[i * 4 + 2] = Math.random();
-      pTiles[i] = Math.floor(Math.random() * 3);
+      pTiles[i] = Math.floor(Math.random() * 9);
     }
   }
   const puffMesh = new THREE.InstancedMesh(quad, puffMat, PN);
@@ -125,7 +138,7 @@ export function createFog(scene, W, L) {
           float cluster = smoothstep(0.22, 0.72, sB * 0.75 + sA * 0.25);
           // atmosphere, not a cover: a bank lying over the enemy half, thinning toward the middle,
           // with the arena still readable through it. vision and reveals thin it locally.
-          float far = smoothstep(-2.0, -46.0, vW.z);
+          float far = smoothstep(23.0, -38.0, vW.z);
           float bank = mix(0.16, 1.0, far);
           // ragged leading edge so the near boundary never reads as a line or an arc
           float lead = smoothstep(3.0, -13.0, vW.z) * (1.0 - smoothstep(-15.0, -32.0, vW.z));
@@ -155,7 +168,7 @@ export function createFog(scene, W, L) {
   const plane = group;
 
   const MWv = MW, MLv = ML;
-  let lastMask = -1, maskEvery = 100, detail = 1;
+  let lastMask = -1, maskEvery = 100, detail = 1, front = 24;
   function rebuildMask(sources) {
     const d = maskData;
     for (let j = 0; j < CH; j++) {
@@ -184,7 +197,7 @@ export function createFog(scene, W, L) {
     // how thick the smoke is at a world point, 0 clear to 1 opaque: the same number that drives
     // the billboards drives the health bar fade, so nothing flips on or off by itself
     densityAt(x, z, sources) {
-      const far = Math.max(0, Math.min(1, (6 - z) / 44));
+      const far = Math.max(0, Math.min(1, (23 - z) / 50));
       let cov = 0;
       if (sources) for (let i = 0; i < sources.length; i++) {
         const s2 = sources[i], dx = x - s2.x, dz = z - s2.z, r = s2.r;
@@ -193,6 +206,7 @@ export function createFog(scene, W, L) {
       }
       return Math.max(0, Math.min(1, (0.15 + 0.85 * far) * (1 - cov * 0.9)));
     },
+    setFront(z) { front = Math.max(14, Math.min(32, z)); },
     update(sources) {
       const now = performance.now();
       if (now - lastMask >= maskEvery) {
@@ -205,7 +219,10 @@ export function createFog(scene, W, L) {
             const d2 = dx * dx + dz * dz;
             if (d2 < r * r) { const c = 1 - Math.sqrt(d2) / r; if (c > cov) cov = c; }
           }
-          pAlphas[i] = p.base * (1 - 0.75 * cov) * (0.55 + 0.45 * Math.min(1, (6 - p.z) / 40));
+          // how far this billboard sits behind its own side's front, and therefore how dense
+          const d = p.side ? -p.z : p.z;
+          const behind = Math.max(0, Math.min(1, (front - d) / 10));
+          pAlphas[i] = p.base * (1 - 0.75 * cov) * (0.25 + 0.75 * behind);
         }
         quad.attributes.aAlpha.needsUpdate = true;
       }

@@ -701,6 +701,11 @@ function step(dt) {
     for (const o of ents) { if (o.dead || o.team !== 0) continue; src.push({ x: o.x, z: o.z, r: visionOf(o) }); }
     for (const f of FLAMES) src.push({ x: f.x, z: f.z, r: FLAME_R + .5 });
     for (const rv of REVEALS) src.push({ x: rv.x, z: rv.z, r: rv.r });
+    // the front advances a little as friendly units push into the far half and recedes when
+    // they fall back. moderate on purpose: small steps, never a sweep
+    let deepest = 0;
+    for (const o of ents) if (!o.dead && o.team === 0 && !o.tower) deepest = Math.max(deepest, -o.z);
+    fog.setFront(24 + Math.max(-4, Math.min(4, (deepest - 6) * 0.18)));
     fog.update(src);
   }
   enemyVision();
@@ -1030,10 +1035,11 @@ function updateBars() {
     b.fill.style.width = (frac >= .999 ? 100 : frac < .03 ? 3 : frac * 100).toFixed(1) + '%';
     // a bar sinks into the smoke with the unit it belongs to: the same density number that
     // thickens the billboards in front of it fades the bar, so nothing switches on or off
+    // an enemy bar is hidden while its unit is in the smoke and appears the moment the unit
+    // is inside a lit area. no partial fade: the smoke in front of it is the concealment.
     const dn = fog.densityAt(e.x, e.z, visionSrc);
-    const vis = 1 - Math.max(0, Math.min(1, (dn - 0.45) / 0.45));
-    b.el.style.opacity = vis.toFixed(2);
-    if (vis < 0.06) { if (b.el.style.display !== 'none') b.el.style.display = 'none'; }
+    const vis = e.team === 0 ? 1 : (dn < 0.35 ? 1 : 0);
+    if (!vis) { if (b.el.style.display !== 'none') b.el.style.display = 'none'; }
     else if (b.el.style.display !== 'block') b.el.style.display = 'block';
   }
   for (const r of REVEALS) {
