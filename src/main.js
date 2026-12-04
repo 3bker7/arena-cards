@@ -178,10 +178,18 @@ function towerAt(team, king, side = 1) {
     tower: true, king, side, team, x: x0, z: z0,
     hp: king ? 3600 : 2200, maxhp: king ? 3600 : 2200, r: king ? 4.2 : 3.0, cd: 0, dead: false,
     owner: team, startTeam: team, state: 'intact',
+    seenDmg: false, hitT: 0, shakeAmp: 0, bar: null,
     gateMax: king ? 0 : 650, gateHp: king ? 0 : 650, gateBroken: !!king,
     garrison: [], defCd: 0,
     obj: buildTower(team, king, variant)
   };
+  // one additive shell per tower, hidden until a hit, so damage reads as a flash on the stone itself
+  const fh = king ? 7.6 : 5.8, fr = king ? 4.5 : 3.3;
+  const shell = new THREE.Mesh(
+    new THREE.CylinderGeometry(fr, fr * 1.08, fh, 14, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xfff3d0, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+  shell.position.y = fh / 2; shell.visible = false; shell.renderOrder = 3;
+  e.obj.add(shell); e.shell = shell;
   e.obj.position.set(e.x, 0, e.z); scene.add(e.obj); ents.push(e);
   if (!king) fillSlot(e, 'guard');
   return e;
@@ -238,6 +246,7 @@ function killDefender(e) {
 function damage(e, amt, src) {
   if (e.dead || over) return;
   if (kingLocked(e)) return;
+  if (e.tower) { e.seenDmg = true; e.hitT = HIT_T; e.shakeAmp = Math.min(.16, e.shakeAmp + .05 + amt / 1400); }
   if (e.C && e.C.shield && src && src.C && src.C.ranged) amt *= .45;
   if (e.tower && !e.king && !e.gateBroken) {
     e.gateHp -= amt;
@@ -757,12 +766,108 @@ function startMatch() {
   if (coachStep < 9) { coachStep = -1; coach(0); }
 }
 
+// ---------- health bars: one pooled DOM element per live entity, drawn over the canvas
+const HIT_T = .26;
+const barsRoot = document.getElementById('bars');
+const barPool = [];
+const _bv = new THREE.Vector3();
+let _sx = 0, _sy = 0, _sz = 0;
+function projectPt(x, y, z) {
+  _bv.set(x, y, z).project(camera);
+  _sx = (_bv.x + 1) * .5 * innerWidth;
+  _sy = (1 - _bv.y) * .5 * innerHeight;
+  _sz = _bv.z;
+}
+function barFor(e) {
+  if (e.bar) return e.bar;
+  let b = barPool.pop();
+  if (!b) {
+    const el = document.createElement('div'); el.className = 'hb';
+    const fill = document.createElement('i');
+    el.appendChild(fill); barsRoot.appendChild(el);
+    b = { el, fill, col: '', w: 0, h: 0 };
+  }
+  e.bar = b;
+  return b;
+}
+function dropBar(e) {
+  const b = e.bar;
+  if (!b) return;
+  e.bar = null;
+  if (b.el.style.display !== 'none') b.el.style.display = 'none';
+  if (barPool.length < 90) barPool.push(b);
+}
+function updateBars() {
+  const W = innerWidth, H = innerHeight;
+  for (const e of ents) {
+    if (e.dead) { if (e.bar) dropBar(e); continue; }
+    const frac = e.hp > 0 ? e.hp / e.maxhp : 0;
+    let worldW, worldH, thick, gap, minW, show, rim = 0;
+    if (e.tower) {
+      show = e.seenDmg || e.hitT > 0 || frac < 1;
+      worldW = e.king ? 5.6 : 4.2;
+      worldH = e.king ? 8.6 : 6.7;
+      thick = e.king ? 4 : 7; gap = 6; minW = 24; rim = e.king ? 4.2 : 3.0;
+    } else {
+      const s = (e.C && e.C.scale) || 1;
+      show = frac < .999;
+      worldW = 1.35 * s;
+      worldH = 2.35 * s;
+      thick = 4; gap = 4; minW = 12;
+    }
+    if (!show) { if (e.bar) dropBar(e); continue; }
+    projectPt(e.x, worldH, e.z);
+    if (_sz > 1) { if (e.bar) dropBar(e); continue; }
+    const sx = _sx, y0 = _sy;
+    projectPt(e.x, worldH + 1, e.z);
+    let w = worldW * Math.abs(y0 - _sy);
+    if (w < minW) w = minW; else if (w > 150) w = 150;
+    // a tower is round and seen from above: anchor over its far rim so the bar clears the battlements
+    let yBar = y0;
+    if (rim) { projectPt(e.x, worldH, e.z - rim); if (_sy < yBar) yBar = _sy; }
+    if (sx < -60 || sx > W + 60 || yBar < -30 || yBar > H + 40) { if (e.bar) dropBar(e); continue; }
+    const b = barFor(e);
+    const wpx = w | 0;
+    if (b.w !== wpx || b.h !== thick) {
+      b.el.style.width = wpx + 'px'; b.el.style.height = thick + 'px';
+      b.w = wpx; b.h = thick;
+    }
+    const col = e.tower ? (e.team === 0 ? '#3d86ff' : '#ff4d5c') : (e.team === 0 ? '#6aa6ff' : '#ff7d89');
+    if (b.col !== col) { b.fill.style.background = col; b.col = col; }
+    b.el.style.left = (sx | 0) + 'px';
+    b.el.style.top = ((yBar - thick - gap) | 0) + 'px';
+    b.fill.style.width = (frac >= .999 ? 100 : frac < .03 ? 3 : frac * 100).toFixed(1) + '%';
+    if (b.el.style.display !== 'block') b.el.style.display = 'block';
+  }
+}
+
+// hit feedback on the tower body: shake, a short scale kick and a brief additive flash shell
+function towerFx(dt) {
+  for (const e of ents) {
+    if (!e.tower || e.hitT <= 0) continue;
+    e.hitT -= dt;
+    if (e.hitT <= 0) {
+      e.hitT = 0; e.shakeAmp = 0;
+      e.obj.position.set(e.x, 0, e.z); e.obj.scale.setScalar(1);
+      if (e.shell) { e.shell.visible = false; e.shell.material.opacity = 0; }
+      continue;
+    }
+    const k = e.hitT / HIT_T, a = e.shakeAmp * k;
+    e.obj.position.x = e.x + Math.sin(e.hitT * 110) * a;
+    e.obj.position.z = e.z + Math.cos(e.hitT * 88) * a * .7;
+    e.obj.scale.setScalar(1 + k * .022);
+    if (e.shell) { e.shell.visible = true; e.shell.material.opacity = k * .38; }
+  }
+}
+
 // ---------- loop
 const clock = new THREE.Clock();
 function frame() {
   const dt0 = clock.getDelta(), dt = Math.min(.05, dt0);
   if (started) step(dt);
+  towerFx(dt);
   renderer.render(scene, camera);
+  updateBars();
   if (fpsEl) { fpsN++; fpsT += dt0; if (fpsT >= .5) { fpsEl.textContent = Math.round(fpsN / fpsT) + ' fps  ' + renderer.info.render.calls + ' calls  ' + Math.round(renderer.info.render.triangles / 1000) + 'k tris'; fpsN = 0; fpsT = 0; } }
   requestAnimationFrame(frame);
 }
@@ -790,7 +895,7 @@ window.__dbg = {
   get flames() { return FLAMES; }, get flameReady() { return flameReady; }, placeFlame(x, z) { placeFlame(x, z); flameReady = 0; flameT = FLAME_CHARGE; },
   advance(n) { for (let i = 0; i < n; i++) { if (over) break; step(1 / 30); } },
   reset() {
-    for (const e of ents) { if (e.obj && e.obj.parent) scene.remove(e.obj); }
+    for (const e of ents) { dropBar(e); if (e.obj && e.obj.parent) scene.remove(e.obj); }
     ents.length = 0;
     for (const t of [0, 1]) { towerAt(t, false, -1); towerAt(t, false, 1); towerAt(t, true); }
     for (const f of FLAMES) scene.remove(f.grp); FLAMES.length = 0;

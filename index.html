@@ -82,10 +82,14 @@
   #msg h1{margin:0;font-size:44px;text-shadow:0 4px 18px #000}
   #msg button{font:inherit;font-size:18px;font-weight:800;padding:12px 28px;border-radius:14px;border:0;background:linear-gradient(#ffd34d,#e0a21a);color:#2a1c00;cursor:pointer;box-shadow:0 8px 20px #000a}
   #load{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0b0d12;z-index:30;font-size:15px;color:#9fb0c8}
+  #bars{position:fixed;inset:0;pointer-events:none;z-index:4;overflow:hidden}
+  .hb{position:absolute;left:0;top:0;display:none;border-radius:3px;background:#0b0d12d0;box-shadow:0 0 0 1px #000000b0,0 1px 4px #000c;transform:translateX(-50%)}
+  .hb i{display:block;height:100%;width:100%;border-radius:2px}
 </style>
 </head>
 <body>
 <div id="app"></div>
+<div id="bars"></div>
 <div id="top">
   <div class="pill" id="timer">3:00</div>
   <div class="pill" id="score"><span class="me">0</span><span style="opacity:.5">-</span><span class="foe">0</span></div>
