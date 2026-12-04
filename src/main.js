@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CARDS, DECK, PORTRAITS, TEAM, UNIT_SCALE, buildUnit, buildTower, loadModels, makePortraits } from './units.js';
+import { CARDS, DECK, PORTRAITS, TEAM, UNIT_SCALE, buildUnit, buildTower, loadModels, makePortraits, isSharedMaterial } from './units.js';
 import { FX, ring, updateRings } from './fx.js';
 import { sfx, unlockAudio } from './audio.js';
 import { loadEnv, loadProps, waterAt, dryPoint, riverC, CROSSINGS, CROSS_HW, RIVER_HW, FORESTS, LAKES, XK, setSceneryDensity, setTreeDensity, setPropBudget } from './env.js';
@@ -333,12 +333,110 @@ function garrisonDamage(t, amt) {
 }
 for (const t of [0, 1]) { towerAt(t, false, -1); towerAt(t, false, 1); towerAt(t, true); }
 
+// ---------- unit pool (batch 2, plan step 1.3)
+// before this, every spawnUnit() called buildUnit(): a fresh SkeletonUtils.clone of
+// the soldier, a new AnimationMixer and dozens of new materials — and death only did
+// scene.remove(), with no dispose and no reuse, so a 180 s match churned geometry,
+// materials and shader programs from the first wave to the last. now the expensive
+// THREE group is pooled per (type, team) and reset on reuse. the entity object is
+// still created fresh per spawn: it is cheap plain JS, so every per-life field
+// (hp, target, timers, camo, bar) starts clean by construction.
+const unitPool = new Map();   // key -> idle groups waiting for reuse
+const poolLive = new Map();   // key -> groups currently in play
+const poolPeak = new Map();   // key -> max concurrent live count ever seen
+const poolKey = (type, team) => type + '|' + team;
+
+function snapshotFlashBase(obj) {
+  // the frame loop's hit-flash writes emissiveIntensity on every mesh material of a
+  // unit; remember what buildUnit left behind so a reused group can be restored to
+  // exactly that state instead of inheriting whatever the last flash left over.
+  const list = [];
+  obj.traverse(o => { if (o.isMesh && o.material && o.material.emissiveIntensity !== undefined) list.push([o.material, o.material.emissiveIntensity]); });
+  obj.userData.flashBase = list;
+}
+
+function resetUnitGroup(obj) {
+  const ud = obj.userData;
+  obj.visible = true;
+  obj.rotation.set(0, 0, 0);
+  if (ud.flashBase) for (const [m, ei] of ud.flashBase) m.emissiveIntensity = ei;
+  // animation back to the state buildUnit leaves behind: every action playing from
+  // t=0, Walk silent, Idle (and the parrot's flap) at full weight, posed once so a
+  // reused unit never shows a T-pose or the previous life's last frame.
+  if (ud.mixer && ud.acts) {
+    for (const name of Object.keys(ud.acts)) {
+      const a = ud.acts[name]; if (!a) continue;
+      a.reset(); a.play();
+      a.weight = (name === 'Walk' || name === 'walk') ? 0 : 1;
+    }
+    ud.mixer.update(.01);
+  }
+  if (ud.limbs) for (const k of ['legL', 'legR', 'armL', 'armR']) if (ud.limbs[k]) ud.limbs[k].rotation.x = 0;
+  ud.animT = Math.random() * 6;
+  if (ud.poolScale !== undefined) obj.scale.setScalar(ud.poolScale);
+}
+
+function obtainUnitObj(type, team) {
+  const pile = unitPool.get(poolKey(type, team));
+  if (pile && pile.length) { const obj = pile.pop(); resetUnitGroup(obj); return obj; }
+  const obj = buildUnit(type, team);
+  obj.userData.poolScale = obj.scale.x;   // buildUnit's own scale, before spawnUnit's ×1.42 below
+  snapshotFlashBase(obj);
+  return obj;
+}
+
+function disposeUnitGroup(obj) {
+  // only for groups beyond the pool cap. never dispose what other units share:
+  // skinned geometry belongs to the loaded GLTF source (SkeletonUtils.clone shares
+  // it), and materials registered as shared in units.js are used by every unit of
+  // that kind. what IS disposed is the per-build waste: cloned model materials,
+  // merged dress geometry and procedural parts.
+  const ud = obj.userData;
+  if (ud.mixer) ud.mixer.stopAllAction();
+  obj.traverse(o => {
+    if (!o.isMesh) return;
+    if (o.geometry && !o.isSkinnedMesh) o.geometry.dispose();
+    const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+    for (const m of mats) if (!isSharedMaterial(m)) m.dispose();
+  });
+}
+
+function releaseUnitObj(e) {
+  if (!e.obj || e.tower || e.objPooled) return;
+  e.objPooled = true;
+  if (e.obj.parent) scene.remove(e.obj);
+  // the camo ring belongs to the entity, not the pooled group: take it down with
+  // the unit. it used to stay in the scene, frozen at its last state, for the
+  // rest of the match — one leaked mesh per brush death.
+  if (e.camo) {
+    if (e.camo.parent) scene.remove(e.camo);
+    e.camo.geometry.dispose(); e.camo.material.dispose();
+    e.camo = null;
+  }
+  const key = poolKey(e.type, e.team);
+  poolLive.set(key, Math.max(0, (poolLive.get(key) || 1) - 1));
+  const cap = (poolPeak.get(key) || 0) + 2;
+  let pile = unitPool.get(key);
+  if (!pile) { pile = []; unitPool.set(key, pile); }
+  if (pile.length < cap) pile.push(e.obj); else disposeUnitGroup(e.obj);
+}
+
+function poolStats() {
+  const out = {};
+  for (const [k, pile] of unitPool) out[k] = { pooled: pile.length, live: poolLive.get(k) || 0, peak: poolPeak.get(k) || 0 };
+  return out;
+}
+
 function spawnUnit(type, team, x, z, delay = 0) {
   const C = CARDS[type];
+  const key = poolKey(type, team);
+  const live = (poolLive.get(key) || 0) + 1;
+  poolLive.set(key, live);
+  if (live > (poolPeak.get(key) || 0)) poolPeak.set(key, live);
   const e = {
     type, team, C, x, z, hp: C.hp, maxhp: C.hp, r: .45 * (C.scale || 1), cd: Math.random() * .3,
     target: null, dead: false, spawn: .001 + delay, atkT: 0, slow: 0, stun: 0, walk: 0, moved: 0,
-    obj: buildUnit(type, team)
+    obj: obtainUnitObj(type, team)
   };
   e.obj.position.set(x, 0, z); e.obj.scale.multiplyScalar(1.42); scene.add(e.obj); ents.push(e); return e;
 }
@@ -395,7 +493,7 @@ function die(e, src) {
     if (e.king) end(other);
   } else {
     FX.burst(e.x, .9, e.z, 0xcccccc, 10, 4, .55, .9);
-    if (e.obj.parent) scene.remove(e.obj);
+    releaseUnitObj(e);
   }
   if (src && src.C && src.C.lifesteal && !src.dead) src.hp = Math.min(src.maxhp, src.hp + 40);
 }
@@ -1356,7 +1454,7 @@ window.__dbg = {
   reset() {
     for (const d of DMG) { if (d.el.parentNode) d.el.parentNode.removeChild(d.el); }
     DMG.length = 0;
-    for (const e of ents) { dropBar(e); if (e.obj && e.obj.parent) scene.remove(e.obj); }
+    for (const e of ents) { dropBar(e); if (e.tower) { if (e.obj && e.obj.parent) scene.remove(e.obj); } else releaseUnitObj(e); }
     ents.length = 0;
     for (const t of [0, 1]) { towerAt(t, false, -1); towerAt(t, false, 1); towerAt(t, true); }
     for (const f of FLAMES) scene.remove(f.grp); FLAMES.length = 0;
@@ -1372,6 +1470,7 @@ window.__dbg = {
   damage(e, a) { damage(e, a, null); },
   proj(x, z) { const v = new THREE.Vector3(x, 0, z).project(camera); return [(v.x + 1) / 2 * innerWidth, (1 - v.y) / 2 * innerHeight]; },
   fogLayers() { return fog.layers ? fog.layers() : null; },
+  poolStats() { return poolStats(); },
   unitPx() { return ents.filter(e => !e.tower && e.obj).map(e => { const b = new THREE.Box3().setFromObject(e.obj); const p = projectBox(b); return { type: e.type, px: Math.round(p.maxy - p.miny), w: Math.round(p.maxx - p.minx) }; }); }
 };
 addEventListener('resize', () => {

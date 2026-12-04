@@ -22,9 +22,23 @@ stoneTex.wrapS = stoneTex.wrapT = THREE.RepeatWrapping; stoneTex.repeat.set(2.5,
 stoneTex.colorSpace = THREE.SRGBColorSpace;
 const stoneTex2 = stoneTex.clone(); stoneTex2.needsUpdate = true; stoneTex2.repeat.set(3.4, 2.2);
 
-const M = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: .65, metalness: .12, ...o });
-const MET = (c, e = 0x000000, ei = 0) => new THREE.MeshStandardMaterial({ color: c, metalness: .7, roughness: .35, emissive: e, emissiveIntensity: ei });
-const GLOW = c => new THREE.MeshBasicMaterial({ color: c });
+// material cache (batch 2, plan step 1.3): M()/MET()/GLOW() used to mint a brand-new
+// material on every buildUnit() call, so a match churned materials and shader programs
+// on every spawn. identical parameters now return one shared instance — every call
+// site passes plain numbers, and no visual value changes. cached materials are
+// registered in SHARED_MATS so the unit pool in main.js never disposes a material
+// that other live units may still be using.
+const SHARED_MATS = new Set();
+export function isSharedMaterial(m) { return SHARED_MATS.has(m); }
+const _matCache = new Map();
+function _cachedMat(key, make) {
+  let m = _matCache.get(key);
+  if (!m) { m = make(); SHARED_MATS.add(m); _matCache.set(key, m); }
+  return m;
+}
+const M = (c, o = {}) => _cachedMat('M|' + c + '|' + JSON.stringify(o), () => new THREE.MeshStandardMaterial({ color: c, roughness: .65, metalness: .12, ...o }));
+const MET = (c, e = 0x000000, ei = 0) => _cachedMat('MET|' + c + '|' + e + '|' + ei, () => new THREE.MeshStandardMaterial({ color: c, metalness: .7, roughness: .35, emissive: e, emissiveIntensity: ei }));
+const GLOW = c => _cachedMat('G|' + c, () => new THREE.MeshBasicMaterial({ color: c }));
 
 // generated material detail: one tileable map per character family, blended triplanar in
 // object space so it lands on the rigged body without needing that body's UV atlas. the map
@@ -177,6 +191,7 @@ const KMAT = {
   skin: new THREE.MeshStandardMaterial({ color: 0xdfa87e, roughness: .72 }),
   eye: new THREE.MeshBasicMaterial({ color: 0x181216 })
 };
+Object.values(KMAT).forEach(m => SHARED_MATS.add(m));   // shared by design: the pool must never dispose these
 const KIT = {
   knight:  { helm: 'great', shield: 'kite', weapon: 'sword', pauldrons: true },
   lancer:  { helm: 'cone', shield: 'round', weapon: 'spear' },
@@ -193,6 +208,7 @@ const KIT = {
 // built as real geometry per bone, then merged per (bone, material) so a fully dressed knight
 // costs a handful of draw calls instead of forty.
 const RIM_MAT = new THREE.MeshBasicMaterial({ color: 0x0a0e16, side: THREE.BackSide });
+SHARED_MATS.add(RIM_MAT);
 function dressKnight(model) {
   model.updateMatrixWorld(true);
   const bones = {};
