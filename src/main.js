@@ -129,6 +129,7 @@ const modelsReady = loadModels().catch(e => console.warn('models', e));
 FX.init(scene);
 const fog = createFog(scene, W, L);
 if (Q.has('nofog')) fog.plane.visible = false;
+const fogOn = () => fog.plane.visible;
 const FLAMES = [], FLAME_R = 6, FLAME_BURN = 90, FLAME_CHARGE = 60;
 // scout reveal: a placeable that lights an area for a fixed time, on the same vision system as units
 const REVEALS = [], SCOUT_R = 9.5, SCOUT_T = 16, SCOUT_COST = 2, SCOUT_CD = 20;
@@ -231,6 +232,16 @@ function towerAt(team, king, side = 1) {
     new THREE.MeshBasicMaterial({ color: 0xfff3d0, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
   shell.position.y = fh / 2; shell.visible = false; shell.renderOrder = 3;
   e.obj.add(shell); e.shell = shell;
+  // ghost silhouette, drawn after the smoke so a fogged tower still reads as a shape
+  const gh = king ? 6.2 : 4.7, gr = king ? 4.2 : 3.0;
+  const ghostMat = new THREE.MeshBasicMaterial({ color: 0x9a9184, transparent: true, opacity: .30, depthWrite: false, depthTest: false });
+  const ghost = new THREE.Group();
+  const gbody = new THREE.Mesh(new THREE.CylinderGeometry(gr * .86, gr, gh * .86, 12, 1, false), ghostMat);
+  gbody.position.y = gh * .43; gbody.renderOrder = 4;
+  const gcap = new THREE.Mesh(new THREE.CylinderGeometry(gr * 1.02, gr * 1.02, gh * .17, 12), ghostMat);
+  gcap.position.y = gh * .88; gcap.renderOrder = 4;
+  ghost.add(gbody, gcap); ghost.visible = false;
+  e.obj.add(ghost); e.ghost = ghost;
   e.obj.position.set(e.x, 0, e.z); scene.add(e.obj); ents.push(e);
   if (!king) fillSlot(e, 'guard');
   return e;
@@ -943,8 +954,15 @@ function enemyVision() {
     }
     if (!seen) for (const rv of REVEALS) { if (Math.hypot(e.x - rv.x, e.z - rv.z) < rv.r) { seen = true; break; } }
     e.seen = seen;
-    if (e.obj) e.obj.visible = seen;
-    if (!seen && e.bar) dropBar(e);
+    if (e.tower) {
+      // a tower is a permanent structure: always drawn. when the smoke covers it, a faint
+      // silhouette shows through instead of the tower disappearing
+      if (e.obj) e.obj.visible = true;
+      if (e.ghost) e.ghost.visible = fogOn() && !seen;
+    } else {
+      if (e.obj) e.obj.visible = seen;
+      if (!seen && e.bar) dropBar(e);
+    }
   }
 }
 
