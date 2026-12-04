@@ -227,7 +227,7 @@ function dressUnit(model, root, type) {
   if (head && K.helm === 'cap') attach('Head', new THREE.CylinderGeometry(.15, .16, .12, 8), KMAT.cloth, V(head.x, head.y + .18, head.z));
   if (S2) {
     if (K.pauldrons) for (const s of [-1, 1]) attach('Spine2', new THREE.SphereGeometry(.15, 10, 8), KMAT.steel, V(S2.x + s * .21, S2.y + .06, S2.z));
-    if (K.yoke) for (const s of [-1, 1]) attach('Spine2', new THREE.SphereGeometry(.3, 10, 8), KMAT.steel, V(S2.x + s * .27, S2.y - .02, S2.z));
+    if (K.yoke) for (const s of [-1, 1]) attach('Spine2', new THREE.SphereGeometry(.19, 12, 10), KMAT.steel, V(S2.x + s * .245, S2.y - .06, S2.z));
     if (K.quiver) attach('Spine2', new THREE.CylinderGeometry(.07, .07, .42, 8), KMAT.wood, V(S2.x - .17, S2.y + .1, S2.z - .16), new THREE.Euler(.3, 0, .35));
     if (K.cape) attach('Spine2', new THREE.PlaneGeometry(.66, 1.05), KMAT.cloak, V(S2.x, S2.y - .42, S2.z - .16), new THREE.Euler(.16, 0, 0));
   }
