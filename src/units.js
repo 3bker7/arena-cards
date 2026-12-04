@@ -289,13 +289,33 @@ export function buildTower(team, king, variant) {
   const pennant = new THREE.Mesh(new THREE.PlaneGeometry(1.5, .9), new THREE.MeshBasicMaterial({ color: tc, side: THREE.DoubleSide }));
   pennant.position.set(.75, h + 2.9, 0); g.add(pennant);
   if (king) { const crown = new THREE.Mesh(new THREE.ConeGeometry(1.5, 1.7, 6), MET(0xffd34d, 0x553300, .6)); crown.position.y = h + 3.6; crown.castShadow = true; g.add(crown); }
+  // platform floor so the top reads as a battlement walk, not an open well
+  const floor = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.06, r * 1.06, .26, 28), new THREE.MeshStandardMaterial({ color: 0x6b665d, roughness: 1 }));
+  floor.position.y = h + .33; floor.receiveShadow = true; g.add(floor);
+  const floorIn = new THREE.Mesh(new THREE.CylinderGeometry(r * .8, r * .8, .06, 24), new THREE.MeshStandardMaterial({ color: 0x565149, roughness: 1 }));
+  floorIn.position.y = h + .47; floorIn.receiveShadow = true; g.add(floorIn);
+
+  // gate on the face toward the enemy lane
+  const gz = (team === 0 ? -1 : 1) * r * .99;
+  const gateFrame = new THREE.Mesh(new THREE.BoxGeometry(1.9, 2.5, .5), new THREE.MeshStandardMaterial({ color: 0x4a463f, roughness: 1 }));
+  gateFrame.position.set(0, 1.25, gz * 1.01); g.add(gateFrame);
+  const door = new THREE.Mesh(new THREE.BoxGeometry(1.45, 2.1, .22), new THREE.MeshStandardMaterial({ color: 0x5a3a22, roughness: .95 }));
+  door.position.set(0, 1.05, gz * 1.06); g.add(door);
+  for (const yy of [.6, 1.5]) {
+    const band = new THREE.Mesh(new THREE.BoxGeometry(1.5, .12, .05), new THREE.MeshStandardMaterial({ color: 0x2c2c30, metalness: .7, roughness: .5 }));
+    band.position.set(0, yy, gz * 1.13); g.add(band);
+  }
+  const arch = new THREE.Mesh(new THREE.CylinderGeometry(.75, .75, .3, 12, 1, false, 0, Math.PI), new THREE.MeshStandardMaterial({ color: 0x4a463f, roughness: 1 }));
+  arch.rotation.set(Math.PI / 2, 0, 0); arch.position.set(0, 2.1, gz * 1.02); g.add(arch);
+  g.userData.gate = door;
+
   // defenders standing on the platform, silhouettes readable at the game camera
   if (variant) {
     const n = 3;
     for (let i = 0; i < n; i++) {
       const a = (i - 1) * .5 + (variant === 'archer' ? .35 : -.35);
       const f = defender(variant);
-      f.position.set(Math.sin(a) * r * .52, h + .46, Math.cos(a) * r * .52);
+      f.position.set(Math.sin(a) * r * .52, h + .5, Math.cos(a) * r * .52);
       f.rotation.y = a + Math.PI;
       f.scale.setScalar(1.15);
       g.add(f);

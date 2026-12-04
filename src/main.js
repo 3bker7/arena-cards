@@ -5,8 +5,9 @@ import { loadEnv } from './env.js';
 import { createFog, BRUSH } from './fog.js';
 
 const Q = new URLSearchParams(location.search);
-const W = 23, L = 18, ZONE = 2.5, DUR = 180;
-const CAPX = 18, CAPZ = 11;          // deployable rectangle decided by main
+const SPACING = Q.get('spacing') === 'old' ? 1 : 1.34;   // 1.34 widens the field for longer wars
+const W = 23, L = 18 * SPACING, ZONE = 2.5, DUR = 180;
+const CAPX = 18, CAPZ = 11 * SPACING;   // deployable rectangle, scaled with the field
 const NOAI = Q.has('noai');
 
 // ---------- renderer / scene
@@ -58,7 +59,7 @@ function fitCamera() {
   if (Q.get('cam')) { const [cy, cz, lz] = Q.get('cam').split(',').map(Number); camera.position.set(0, cy, cz); camera.lookAt(0, 0, lz); return; }
   const sr = safeRect();
   const boxes = towerWorldBoxes();
-  const zmax = +(Q.get('zmax') || 12.5);
+  const zmax = +(Q.get('zmax') || 12.5 * SPACING);
   const groundPts = [[-20, -18.5], [20, -18.5], [-20, zmax], [20, zmax]].map(([x, z]) => new THREE.Vector3(x, 0, z));
   const place = d => { camera.position.copy(CAM_TARGET).addScaledVector(CAM_DIR, d); camera.lookAt(CAM_TARGET); camera.updateMatrixWorld(); camera.updateProjectionMatrix(); };
   const fits = d => {
@@ -136,11 +137,11 @@ let mana = [10, 10], crowns = [0, 0], time = 0, over = false, winner = -1;
 
 function towerAt(team, king, side = 1) {
   const x0 = king ? 0 : side * 18;
-  const z0 = (team === 0 ? 1 : -1) * (king ? 16 : 12.5);
+  const z0 = (team === 0 ? 1 : -1) * (king ? 16 : 12.5) * SPACING;
   const variant = king ? null : (team === 0 ? (side > 0 ? 'archer' : 'mage') : null);
   const e = {
     tower: true, king, side, team, x: x0, z: z0,
-    hp: king ? 2600 : 1500, maxhp: king ? 2600 : 1500, r: king ? 4.2 : 3.0, cd: 0, dead: false,
+    hp: king ? 3600 : 2200, maxhp: king ? 3600 : 2200, r: king ? 4.2 : 3.0, cd: 0, dead: false,
     obj: buildTower(team, king, variant)
   };
   e.obj.position.set(e.x, 0, e.z); scene.add(e.obj); ents.push(e); return e;
@@ -336,7 +337,7 @@ function aiStep(dt, team = 1) {
 
   // threats: enemy units that crossed onto my half
   const threats = ents.filter(e => !e.dead && e.team !== team && !e.tower && e.z * dir > 0);
-  const clampZ = z => team === 1 ? Math.max(-17.5, Math.min(-3, z)) : Math.min(17.5, Math.max(3, z));
+  const clampZ = z => team === 1 ? Math.max(-(L - .6), Math.min(-3, z)) : Math.min(L - .6, Math.max(3, z));
   const clampX = x => Math.max(-19, Math.min(19, x));
 
   // 1. spell a cluster of three or more
@@ -375,7 +376,7 @@ function aiStep(dt, team = 1) {
     else lane = Math.random() < .5 ? -1 : 1;
     const C = units[Math.floor(Math.random() * units.length)];
     const x = clampX(lane * (15 + Math.random() * 3));
-    const z = clampZ(dir * (11 + Math.random() * 3));
+    const z = clampZ(dir * (CAPZ * .92 + Math.random() * 3));
     play(C, team, x, z);
     aiT = (ph === 0 ? 6.4 + Math.random() * 2.6 : ph === 1 ? 3.4 + Math.random() * 1.8 : 1.8 + Math.random() * 1.2);
     return;
@@ -394,7 +395,7 @@ function step(dt) {
     if (e.tower) {
       e.cd -= dt;
       if (e.cd <= 0) {
-        const t = nearestFoe(e, 8.2, false);
+        const t = nearestFoe(e, 9.0, false);
         if (t) { e.cd = 1.0; damage(t, 60, e); FX.burst(t.x, 1.2, t.z, 0xffe0a0, 5, 3, .3, .7); }
       }
       continue;

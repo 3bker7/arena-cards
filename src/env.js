@@ -8,7 +8,8 @@ let seed = 20261204;
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
 const rr = (a, b) => a + rnd() * (b - a);
 
-const TOWERS = [[-18, 12.5], [18, 12.5], [-18, -12.5], [18, -12.5], [0, 16], [0, -16]];
+const SP = new URLSearchParams(location.search).get('spacing') === 'old' ? 1 : 1.34;
+const TOWERS = [[-18, 12.5], [18, 12.5], [-18, -12.5], [18, -12.5], [0, 16], [0, -16]].map(([x, z]) => [x, z * SP]);
 
 function clearOf(x, z) {
   if (Math.abs(x) < 6 && Math.abs(z) < 14.5) return false;            // central corridor
